@@ -228,6 +228,70 @@
     .col-status { min-width: 100px; }
     .col-info-id { min-width: 140px; }
     .col-desc { min-width: 200px; max-width: 320px; }
+    .col-qty { min-width: 125px; }
+
+    /* 資產數量欄位說明 Tooltip (Scoped CSS) */
+    .col-help-tooltip {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      margin-left: 4px;
+      cursor: help;
+      vertical-align: middle;
+    }
+
+    .col-help-icon {
+      color: #f59e0b; /* amber-500 */
+      font-size: 13px;
+      transition: color 0.15s ease-in-out, transform 0.15s ease-in-out;
+    }
+
+    .col-help-tooltip:hover .col-help-icon {
+      color: #d97706; /* amber-600 */
+      transform: scale(1.15);
+    }
+
+    .col-help-popover {
+      visibility: hidden;
+      opacity: 0;
+      position: absolute;
+      top: 100%;
+      left: 50%;
+      transform: translateX(-50%) translateY(8px);
+      width: 260px;
+      background: #1e293b; /* slate-800 */
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 400;
+      line-height: 1.5;
+      padding: 10px 12px;
+      border-radius: 6px;
+      box-shadow: 0 10px 20px -3px rgba(0, 0, 0, 0.3), 0 4px 6px -2px rgba(0, 0, 0, 0.15);
+      border: 1px solid #334155;
+      z-index: 100;
+      white-space: normal;
+      text-align: left;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease, visibility 0.2s;
+    }
+
+    /* 頂部小三角形指示箭頭 */
+    .col-help-popover::before {
+      content: "";
+      position: absolute;
+      bottom: 100%;
+      left: 50%;
+      transform: translateX(-50%);
+      border-width: 6px;
+      border-style: solid;
+      border-color: transparent transparent #1e293b transparent;
+    }
+
+    .col-help-tooltip:hover .col-help-popover {
+      visibility: visible;
+      opacity: 1;
+      transform: translateX(-50%) translateY(4px);
+    }
 
     /* 說明欄展開 */
     .desc-cell { max-width: 320px; }
@@ -2216,7 +2280,28 @@
                     <th class="col-info-id cursor-pointer hover:bg-gray-50" data-col="ismsAssetId" onclick="toggleSort('ismsAssetId')">資訊資產編號 <i class="fas fa-sort sort-icon text-gray-300 ml-1"></i></th>
                     <th class="col-asset-name cursor-pointer hover:bg-gray-50" data-col="ismsAssetName" onclick="toggleSort('ismsAssetName')">資訊資產名稱 <i class="fas fa-sort sort-icon text-gray-300 ml-1"></i></th>
                     <th class="col-desc cursor-pointer hover:bg-gray-50" data-col="ismsAssetDesc" onclick="toggleSort('ismsAssetDesc')">資訊資產說明 <i class="fas fa-sort sort-icon text-gray-300 ml-1"></i></th>
-                    <th class="col-qty cursor-pointer hover:bg-gray-50" data-col="ismsAssetQty" onclick="toggleSort('ismsAssetQty')">資產數量 <i class="fas fa-sort sort-icon text-gray-300 ml-1"></i></th>
+                    <th class="col-qty cursor-pointer hover:bg-gray-50" data-col="ismsAssetQty" onclick="toggleSort('ismsAssetQty')">
+                      資產數量
+                      <span class="col-help-tooltip" onclick="event.stopPropagation()" title="資產數量：(虛擬數量 / 連動數量)">
+                        <i class="fas fa-exclamation-circle col-help-icon"></i>
+                        <div class="col-help-popover">
+                          <div style="font-weight: 700; color: #fbbf24; margin-bottom: 4px; display: flex; align-items: center;">
+                            <i class="fas fa-exclamation-circle" style="margin-right: 4px;"></i>資產數量格式：(X / X)
+                          </div>
+                          <div style="color: #cbd5e1; margin-bottom: 6px; font-weight: 600;">
+                            (虛擬數量 / 連動數量)
+                          </div>
+                          <div style="color: #e2e8f0; font-size: 11px; line-height: 1.6;">
+                            <div>• <strong>分子 (虛擬數量)</strong>：ISMS 清冊登記之帳面預期數量</div>
+                            <div>• <strong>分母 (連動數量)</strong>：目前實際對照連動之實體台數</div>
+                          </div>
+                          <div style="margin-top: 8px; padding-top: 6px; border-top: 1px solid #334155; color: #94a3b8; font-size: 10px;">
+                            ※ 可於右上角「系統設定」調整顯示模式
+                          </div>
+                        </div>
+                      </span>
+                      <i class="fas fa-sort sort-icon text-gray-300 ml-1"></i>
+                    </th>
                     <th class="col-location cursor-pointer hover:bg-gray-50" data-col="location" onclick="toggleSort('location')">地點 <i class="fas fa-sort sort-icon text-gray-300 ml-1"></i></th>
                     <th class="col-business cursor-pointer hover:bg-gray-50" data-col="businessProcess" onclick="toggleSort('businessProcess')">業務流程 <i class="fas fa-sort sort-icon text-gray-300 ml-1"></i></th>
                     <th class="col-status cursor-pointer hover:bg-gray-50" data-col="usageStatus" onclick="toggleSort('usageStatus')">使用狀態 <i class="fas fa-sort sort-icon text-gray-300 ml-1"></i></th>
@@ -3127,7 +3212,7 @@
           <div style="width: 40px; text-align: center;">
             <input type="checkbox" class="col-scan-visibility-cb h-4 w-4 text-blue-600 rounded border-gray-300" ${isScanVisible ? 'checked' : ''}>
           </div>
-          <span class="flex-grow text-sm pl-3 ${noneChecked ? 'text-gray-400 line-through' : ''}">${col.label}</span>
+          <span class="flex-grow text-sm pl-3 ${noneChecked ? 'text-gray-400 line-through' : ''}">${col.label}${col.id === 'ismsAssetQty' ? ' <i class="fas fa-exclamation-circle text-amber-500 ml-1" title="資產數量：(虛擬數量 / 連動數量)"></i>' : ''}</span>
         `;
 
         if (!col.unmovable) {

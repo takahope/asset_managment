@@ -110,6 +110,7 @@ document.addEventListener('alpine:init', function () {
             purchaseDate: '', useLife: '', isItAsset: false, isActuallyComputer: false, isIsoScope: false,
             location: '', keeperEmail: '', userEmail: '', remarks: '',
             batchFile: null, batchImportError: '', batchImportResult: null, isBatchImporting: false, previewData: null,
+            headerAliasNotes: [],
             propertyCategoryForImport: '財產',
             propertyCategoryOptions: ['財產', '非消耗品'],
 
@@ -144,6 +145,12 @@ document.addEventListener('alpine:init', function () {
                 this.previewData = null;
                 this.batchFile = null;
                 if (this.$refs.batchFileInput) this.$refs.batchFileInput.value = '';
+            },
+            // 匯入檔套用欄位別名時的提示文字(不阻擋;與 previewData 分開存放,避免被原封送到 commitAssetsBatch)
+            get headerAliasText() {
+                var notes = this.headerAliasNotes || [];
+                if (notes.length === 0) return '';
+                return '已套用欄位別名：' + notes.map(function (n) { return n.source + '「' + n.alias + '」視為「' + n.standard + '」'; }).join('、');
             },
             get sortedKeepers() {
                 var kd = this.dropdownData && this.dropdownData.keepers;
@@ -262,29 +269,76 @@ document.addEventListener('alpine:init', function () {
                     '單位': 'unit', '台幣金額': 'amountTwd', '申購單號': 'purchaseOrder',
                     '財產類別': 'assetCategory', '保管人': 'keeperName', '保管地點': 'location'
                 };
-                var REQUIRED = type === 'property' ? ['assetId', 'assetName', 'location', 'keeperName'] : ['assetId', 'assetName', 'location', 'keeperName'];
-                var nameToKey = type === 'property' ? PROPERTY_KEYS : ITEM_KEYS;
+                // 欄位名稱別名(2026-11-13):標準名不存在時才補位。鍵須為「正規化後」寫法(半形括號、無空白)。
+                // 只限保管地點/保管人/使用人;物品暫不放寬(ITEM_ALIASES 留空),日後要開放只需在此加一行。
+                var PROPERTY_ALIASES = {
+                    '存置地點': 'location', '保管地點(名稱)': 'location', '存置地點(名稱)': 'location',
+                    '保管人(名稱)': 'keeperName', '保管人(姓名)': 'keeperName',
+                    '使用人(名稱)': 'userName', '使用人(姓名)': 'userName'
+                };
+                var ITEM_ALIASES = {};
+                var REQUIRED = ['assetId', 'assetName', 'location', 'keeperName'];
+                var isProperty = type === 'property';
+                var nameToKey = isProperty ? PROPERTY_KEYS : ITEM_KEYS;
+                var aliasToKey = isProperty ? PROPERTY_ALIASES : ITEM_ALIASES;
+                // NFKC 把全形括號轉半形;再去掉所有空白。只用於別名查找,標準名維持原本的 trim 精確比對。
+                var normalizeAlias = function (text) { return String(text || '').normalize('NFKC').replace(/\s+/g, ''); };
+                var standardNameOf = function (key) {
+                    return Object.keys(nameToKey).find(function (name) { return nameToKey[name] === key; }) || key;
+                };
                 var map = {};
+                var aliasHits = {};
                 (headerRow || []).forEach(function(cell, index) {
-                    var normalized = String(cell || '').trim();
-                    if (normalized && nameToKey[normalized] && map[nameToKey[normalized]] === undefined) {
-                        map[nameToKey[normalized]] = index;
+                    var trimmed = String(cell || '').trim();
+                    if (!trimmed) return;
+                    var key = nameToKey[trimmed];
+                    if (key) {
+                        if (map[key] === undefined) map[key] = index;
+                        return;
                     }
+                    var aliasKey = aliasToKey[normalizeAlias(trimmed)];
+                    if (aliasKey && aliasHits[aliasKey] === undefined) aliasHits[aliasKey] = { index: index, header: trimmed };
                 });
+                // 標準名優先(不看位置);只有標準名不存在時,才採用該欄位最左邊的別名
+                var aliases = [];
+                Object.keys(aliasHits).forEach(function (key) {
+                    if (map[key] !== undefined) return;
+                    map[key] = aliasHits[key].index;
+                    aliases.push({ index: aliasHits[key].index, alias: aliasHits[key].header, standard: standardNameOf(key) });
+                });
+                aliases.sort(function (a, b) { return a.index - b.index; });
+                aliases = aliases.map(function (a) { return { alias: a.alias, standard: a.standard }; });
                 var missing = REQUIRED.filter(function(key) { return map[key] === undefined; });
-                return { map: map, missing: missing, keys: nameToKey };
+                var acceptedAliases = {};
+                Object.keys(aliasToKey).forEach(function (name) {
+                    (acceptedAliases[aliasToKey[name]] = acceptedAliases[aliasToKey[name]] || []).push(name);
+                });
+                return { map: map, missing: missing, keys: nameToKey, aliases: aliases, acceptedAliases: acceptedAliases };
+            },
+            // 必填欄缺漏的錯誤訊息:列出可接受的別名與檔案實際讀到的欄位(最多 15 個),讓使用者一眼分辨漏欄或名稱不對
+            describeMissingHeaders: function (sourceLabel, headerRow, headerResult) {
+                var labels = headerResult.missing.map(function (key) {
+                    var standard = Object.keys(headerResult.keys).find(function (name) { return headerResult.keys[name] === key; }) || key;
+                    var accepted = headerResult.acceptedAliases[key] || [];
+                    return accepted.length > 0 ? standard + '(也可使用:' + accepted.join('、') + ')' : standard;
+                });
+                var found = (headerRow || []).map(function (cell) { return String(cell || '').trim(); }).filter(Boolean);
+                var foundText;
+                if (found.length === 0) foundText = '第一列沒有任何欄位名稱';
+                else foundText = '檔案內的欄位:' + found.slice(0, 15).join('、') + (found.length > 15 ? '…(共 ' + found.length + ' 欄)' : '');
+                return sourceLabel + '缺少必填欄位: ' + labels.join(', ') + ';' + foundText;
             },
             parsePropertyRows: function (rows, sourceLabel) {
                 var self = this;
                 var parsedRows = [], failures = [];
-                if (!rows || rows.length === 0) return { rows: parsedRows, failures: failures };
+                if (!rows || rows.length === 0) return { rows: parsedRows, failures: failures, aliasNotes: [] };
                 
                 var headerResult = self.buildHeaderMap(rows[0], 'property');
                 if (headerResult.missing.length > 0) {
-                    var missingLabels = headerResult.missing.map(function(k) { return Object.keys(headerResult.keys).find(function(name) { return headerResult.keys[name] === k; }) || k; });
-                    throw new Error(sourceLabel + '缺少必填欄位: ' + missingLabels.join(', '));
+                    throw new Error(self.describeMissingHeaders(sourceLabel, rows[0], headerResult));
                 }
                 var map = headerResult.map;
+                var aliasNotes = headerResult.aliases.map(function (a) { return { source: sourceLabel, alias: a.alias, standard: a.standard }; });
 
                 (rows || []).forEach(function (row, index) {
                     if (index === 0) return;
@@ -322,19 +376,19 @@ document.addEventListener('alpine:init', function () {
                         userName: userName || keeperName, assetCategory: assetCategory
                     });
                 });
-                return { rows: parsedRows, failures: failures };
+                return { rows: parsedRows, failures: failures, aliasNotes: aliasNotes };
             },
             parseItemRows: function (rows, sourceLabel) {
                 var self = this;
                 var parsedRows = [], failures = [];
-                if (!rows || rows.length === 0) return { rows: parsedRows, failures: failures };
+                if (!rows || rows.length === 0) return { rows: parsedRows, failures: failures, aliasNotes: [] };
 
                 var headerResult = self.buildHeaderMap(rows[0], 'item');
                 if (headerResult.missing.length > 0) {
-                    var missingLabels = headerResult.missing.map(function(k) { return Object.keys(headerResult.keys).find(function(name) { return headerResult.keys[name] === k; }) || k; });
-                    throw new Error(sourceLabel + '缺少必填欄位: ' + missingLabels.join(', '));
+                    throw new Error(self.describeMissingHeaders(sourceLabel, rows[0], headerResult));
                 }
                 var map = headerResult.map;
+                var aliasNotes = headerResult.aliases.map(function (a) { return { source: sourceLabel, alias: a.alias, standard: a.standard }; });
 
                 (rows || []).forEach(function (row, index) {
                     if (index === 0) return;
@@ -370,7 +424,7 @@ document.addEventListener('alpine:init', function () {
                         keeperName: keeperName, location: location
                     });
                 });
-                return { rows: parsedRows, failures: failures };
+                return { rows: parsedRows, failures: failures, aliasNotes: aliasNotes };
             },
             readFileAsArrayBuffer: function (file) {
                 return new Promise(function (resolve, reject) {
@@ -395,10 +449,10 @@ document.addEventListener('alpine:init', function () {
                         var rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, defval: '', raw: true });
                         if (self.assetType === 'property') {
                             var pr = self.parsePropertyRows(rows, 'CSV');
-                            return { propertyRows: pr.rows, itemRows: [], failures: pr.failures };
+                            return { propertyRows: pr.rows, itemRows: [], failures: pr.failures, aliasNotes: pr.aliasNotes };
                         }
                         var ir = self.parseItemRows(rows, 'CSV');
-                        return { propertyRows: [], itemRows: ir.rows, failures: ir.failures };
+                        return { propertyRows: [], itemRows: ir.rows, failures: ir.failures, aliasNotes: ir.aliasNotes };
                     }
                     // 匯入端同時相容「財產總表/物品總表」(照說明命名) 與「財產/物品」(自家匯出檔的工作表名稱)
                     var propertySheet = workbook.Sheets['財產總表'] || workbook.Sheets['財產'];
@@ -408,9 +462,9 @@ document.addEventListener('alpine:init', function () {
                     }
                     var propertyRowsRaw = propertySheet ? XLSX.utils.sheet_to_json(propertySheet, { header: 1, defval: '', raw: true }) : [];
                     var itemRowsRaw = itemSheet ? XLSX.utils.sheet_to_json(itemSheet, { header: 1, defval: '', raw: true }) : [];
-                    var pResult = propertySheet ? self.parsePropertyRows(propertyRowsRaw, '財產總表') : { rows: [], failures: [] };
-                    var iResult = itemSheet ? self.parseItemRows(itemRowsRaw, '物品總表') : { rows: [], failures: [] };
-                    return { propertyRows: pResult.rows, itemRows: iResult.rows, failures: pResult.failures.concat(iResult.failures) };
+                    var pResult = propertySheet ? self.parsePropertyRows(propertyRowsRaw, '財產總表') : { rows: [], failures: [], aliasNotes: [] };
+                    var iResult = itemSheet ? self.parseItemRows(itemRowsRaw, '物品總表') : { rows: [], failures: [], aliasNotes: [] };
+                    return { propertyRows: pResult.rows, itemRows: iResult.rows, failures: pResult.failures.concat(iResult.failures), aliasNotes: pResult.aliasNotes.concat(iResult.aliasNotes) };
                 });
             },
             handleBatchFileChange: function (event) {
@@ -438,12 +492,14 @@ document.addEventListener('alpine:init', function () {
                 this.batchImportError = '';
                 this.batchImportResult = null;
                 this.previewData = null;
+                this.headerAliasNotes = [];
                 if (!this.batchFile) { this.batchImportError = '請先選擇要匯入的檔案'; return; }
                 if (!this.dropdownData) { this.batchImportError = '選單資料尚未載入，請稍後再試'; return; }
                 
                 window.ensureXLSX().then(function () {
                     return self.parseBatchFile(self.batchFile);
                 }).then(function (parsedResult) {
+                    self.headerAliasNotes = parsedResult.aliasNotes || [];
                     var clientFailures = parsedResult.failures || [];
                     var propertyRows = parsedResult.propertyRows || [];
                     var itemRows = parsedResult.itemRows || [];
@@ -513,11 +569,13 @@ document.addEventListener('alpine:init', function () {
                 if (this.isBatchImporting || this.isSubmitting) return;
                 this.batchImportError = '';
                 this.previewData = null;
+                this.headerAliasNotes = [];
                 if (!this.batchFile) { this.batchImportError = '請先選擇要匯入的檔案'; return; }
 
                 window.ensureXLSX().then(function () {
                     return self.parseBatchFile(self.batchFile);
                 }).then(function (parsedResult) {
+                    self.headerAliasNotes = parsedResult.aliasNotes || [];
                     var propertyRows = parsedResult.propertyRows || [];
                     var itemRows = parsedResult.itemRows || [];
                     var failures = parsedResult.failures || [];
@@ -935,6 +993,9 @@ document.addEventListener('alpine:init', function () {
                                     <div class="mt-3 text-sm text-red-600" x-show="batchImportError">
                                         <i class="fa-solid fa-triangle-exclamation mr-2"></i><span x-text="batchImportError"></span>
                                     </div>
+                                    <div class="mt-3 text-xs text-slate-500" x-show="previewData && headerAliasNotes.length > 0">
+                                        <i class="fa-solid fa-circle-info mr-2"></i><span x-text="headerAliasText"></span>
+                                    </div>
                                     <!-- Preview UI (Update Mode) -->
                                     <template x-if="previewData && !previewData.scrapMode">
                                         <div class="mt-4 p-4 bg-white border border-slate-200 rounded-lg shadow-sm">
@@ -1227,8 +1288,8 @@ document.addEventListener('alpine:init', function () {
                                 <div>
                                     <div class="font-medium text-slate-700">1) Excel（.xlsx）</div>
                                     <ul class="list-disc pl-5 space-y-1 text-slate-600">
-                                        <li>工作表名稱必須為 `財產總表` 或 `物品總表`（可同時存在兩個工作表）。</li>
-                                        <li>欄位順序需與匯出格式一致（第一列為欄位名稱，資料從第 2 列開始）。</li>
+                                        <li>工作表名稱為 `財產總表` 或 `物品總表`（也接受 `財產`、`物品`；可同時存在兩個工作表）。</li>
+                                        <li>第一列為欄位名稱，資料從第 2 列開始；欄位順序不限，依欄位名稱對應。</li>
                                         <li>若兩個工作表都有資料，系統會一次匯入財產與物品。</li>
                                     </ul>
                                 </div>
@@ -1244,6 +1305,7 @@ document.addEventListener('alpine:init', function () {
                         </div>
                         <div>
                             <div class="text-base font-semibold text-slate-800 mb-2">支援的欄位名稱（順序不限，第一列為表頭）</div>
+                            <p class="text-slate-500 mb-2">財產檔若沒有標準欄位名稱，會改用「也接受」欄的名稱；兩者都有時以標準名稱為準。全形括號與空白不影響比對。物品檔須使用標準欄位名稱。</p>
                             <div class="space-y-4">
                                 <div>
                                     <div class="font-medium text-slate-700 mb-2">財產（財產總表 / 財產 CSV）</div>
@@ -1252,12 +1314,14 @@ document.addEventListener('alpine:init', function () {
                                             <thead class="bg-slate-50 text-slate-600"><tr>
                                                 <th class="px-3 py-2 text-left border-b border-slate-200">欄位名稱</th>
                                                 <th class="px-3 py-2 text-left border-b border-slate-200">必填</th>
+                                                <th class="px-3 py-2 text-left border-b border-slate-200">也接受</th>
                                             </tr></thead>
                                             <tbody class="text-slate-700">
-                                                <template x-for="row in [['財產編號','是'],['財產名稱','是'],['財產別名','否'],['型號/廠牌','否'],['單位','否'],['取得日期','否'],['使用年限','否'],['保管地點','是'],['附屬設備','否'],['保管人','是'],['使用人','否（空白會自動帶入保管人）'],['財產類別','否（實際以匯入時選擇為準，若有值則優先使用）']]" :key="'p-'+row[0]">
+                                                <template x-for="row in [['財產編號','是',''],['財產名稱','是',''],['財產別名','否',''],['型號/廠牌','否',''],['單位','否',''],['取得日期','否',''],['使用年限','否',''],['保管地點','是','存置地點、保管地點(名稱)、存置地點(名稱)'],['附屬設備','否',''],['保管人','是','保管人(名稱)、保管人(姓名)'],['使用人','否（空白會自動帶入保管人）','使用人(名稱)、使用人(姓名)'],['財產類別','否（實際以匯入時選擇為準，若有值則優先使用）','']]" :key="'p-'+row[0]">
                                                     <tr class="border-b border-slate-100">
                                                         <td class="px-3 py-2 font-mono text-slate-500" x-text="row[0]"></td>
                                                         <td class="px-3 py-2" x-text="row[1]"></td>
+                                                        <td class="px-3 py-2 font-mono text-slate-500" x-text="row[2] || '—'"></td>
                                                     </tr>
                                                 </template>
                                             </tbody>
