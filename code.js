@@ -2093,6 +2093,8 @@ function processBatchTransferApplication(formData) {
             } else if (proxyInfo.type === 'group') {
               transferType = `【同組代理】${transferType}（原保管人：${originalName}）`;
             }
+            // 加註申請人（transfer_applicant_label.js）
+            transferType = appendApplicantToTransferType_(transferType, resolveTransferApplicantName_(applicantEmailLower, directory));
           }
           
           // 只有變更保管人或使用人時才需要設為「待接收」狀態（實驗組共同財產若開啟自動接收則免審核）

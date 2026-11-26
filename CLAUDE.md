@@ -112,6 +112,13 @@ return {
 4. `clasp deploy` 建新版本
 5. 更新 Web App 部署設定(必要時)
 
+### 2026-11-26 轉移申請紀錄「轉移類型」（O 欄）代理紀錄加註申請人
+- 需求：同組代理轉移的 O 欄只寫原保管人，申請操作人員只在 Q 欄留 Email，看不出是誰代為申請。
+- 規則（`transfer_applicant_label.js`，申請寫入與回填共用）：`【同組代理】`／`【管理員代理】` 紀錄在同一組括號內補申請人，例如 `【同組代理】保管人+地點（原保管人：王小明，申請人：李大華）`；姓名取 HR `emailToName`，查不到用 Email 前綴；一般轉移不加。`normalizeTransferType_` 原本就移除整組括號，權限與實驗組判斷不受影響。
+- 實作：`code.js` 的 `processBatchTransferApplication` 組出代理標記後呼叫 `appendApplicantToTransferType_`。舊紀錄回填：GAS 編輯器執行 `previewTransferApplicantBackfill()` 預覽、`applyTransferApplicantBackfill()` 寫入（皆需管理員；條件為代理紀錄、Q 欄有 Email、尚未含「申請人：」，不分狀態，可重複執行；Q 欄空白者列為無法回填；只寫 O 欄、寫入前比對當下值、ScriptLock）。
+- 連帶修正：列印轉移申請單彈窗的類型標籤（`transferTypeCore`）先去掉 `【…】` 前綴與全形括號再判斷，修正「原保管人」使純地點代理轉移被標成「保管人」。舊版 `userstate_alpine.html` 同病未修。
+- 驗證：`node scripts/test_transfer_applicant_label.mjs`（32 項：姓名來源、格式、`normalizeTransferType_`、列印標籤、回填規劃、寫入點）。檔案：`transfer_applicant_label.js`、`code.js`、`alpine_modals_print.html`、`scripts/test_transfer_applicant_label.mjs`。
+
 ### 2026-11-13 批次匯入（財產）欄位名稱別名：存置地點／保管人(名稱)／使用人(名稱) 免精確比對
 - 需求：來源檔的表頭常是「存置地點(名稱)」「保管人(名稱)」「使用人(名稱)」，原本 `buildHeaderMap` 只做 `trim()` 精確比對 → 必填欄對不上整份檔案 `throw` 中止；更糟的是選填的「使用人(名稱)」被當成不認識的欄位**靜默忽略**，每列自動回退成保管人，資料默默寫錯、沒有任何警告。
 - 規則（只改前端，後端 `previewAssetsBatch`/`addNewAssetsBatch` 收到的仍是固定 key 的資料列）：

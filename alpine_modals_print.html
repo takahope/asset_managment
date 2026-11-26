@@ -225,15 +225,19 @@ document.addEventListener('alpine:init', function () {
             oldUser: function (a) { return a.oldUser || a.userName || ''; },
             userHasChange: function (a) { var newUser = a.newUser || ''; return newUser && this.oldUser(a) !== newUser; },
             locationHasChange: function (a) { return a.newLocation && a.oldLocation !== a.newLocation; },
+            // 去掉代理前綴與全形括號註記（原保管人／申請人）再判斷，避免「原保管人」誤判為保管人轉移
+            transferTypeCore: function (a) {
+                return String(a.transferType || '').replace(/^【[^】]*】/, '').replace(/（[^）]*）/g, '').trim() || '地點';
+            },
             transferTypeLabel: function (a) {
-                var t = a.transferType || '地點';
+                var t = this.transferTypeCore(a);
                 if (t.indexOf('保管人') !== -1 && t.indexOf('使用人') !== -1) return '保管人+使用人';
                 if (t.indexOf('保管人') !== -1) return '保管人';
                 if (t.indexOf('使用人') !== -1) return '使用人';
                 return '地點';
             },
             transferTypeClass: function (a) {
-                var t = a.transferType || '地點';
+                var t = this.transferTypeCore(a);
                 if (t.indexOf('保管人') !== -1 && t.indexOf('使用人') !== -1) return 'bg-red-100 text-red-800';
                 if (t.indexOf('保管人') !== -1) return 'bg-yellow-100 text-yellow-800';
                 if (t.indexOf('使用人') !== -1) return 'bg-sky-100 text-sky-800';
