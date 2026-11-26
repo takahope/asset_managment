@@ -29,10 +29,14 @@ vm.runInContext(read('transfer_applicant_label.js'), ctx);
 vm.runInContext(normalizeSrc, ctx);
 
 const printHtml = read('alpine_modals_print.html');
+// 標籤判斷位於「轉移中資產」彈窗（transferringModal），核心字串處理在共用的 TransferTimelineLogic.typeCore
 const pick = name => printHtml.match(new RegExp(`${name}: (function \\(a\\) \\{[\\s\\S]*?\\n            \\}),`))[1];
-const printCtx = {};
+const coreSrc = printHtml.match(/transferTypeCore: (function \(a\) \{[^\n]*\}),/)[1];
+const tlBlock = printHtml.match(/\/\/ <transfer-timeline-logic>[\s\S]*?\/\/ <\/transfer-timeline-logic>/)[0];
+const printCtx = { window: {} };
 vm.createContext(printCtx);
-vm.runInContext(`var m = { transferTypeCore: ${pick('transferTypeCore')}, transferTypeLabel: ${pick('transferTypeLabel')}, transferTypeClass: ${pick('transferTypeClass')} };`, printCtx);
+vm.runInContext(tlBlock, printCtx);
+vm.runInContext(`var m = { transferTypeCore: ${coreSrc}, transferTypeLabel: ${pick('transferTypeLabel')}, transferTypeClass: ${pick('transferTypeClass')} };`, printCtx);
 const label = t => printCtx.m.transferTypeLabel({ transferType: t });
 const cls = t => printCtx.m.transferTypeClass({ transferType: t });
 

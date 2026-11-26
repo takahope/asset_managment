@@ -112,12 +112,23 @@ return {
 4. `clasp deploy` 建新版本
 5. 更新 Web App 部署設定(必要時)
 
+### 2026-11-27 列印轉移申請單彈窗新增「財產轉移歷程」分頁
+- 需求：待列印清單只看最新一筆、查看歷史紀錄只看文件層級，管理員無法一目瞭然單一財產從第一筆到最新一筆的保管人／使用人／地點變化與申請人。
+- 規則：
+  1. 列出「轉移申請紀錄」中**任何**有紀錄的財產（不分狀態），沿用上方財產／非消耗品切換；總表查無的財產編號不列，只寫後端執行記錄。
+  2. 範圍：管理員看全部；一般使用者或 `forceUserScope`（使用者視角）只看**總表目前**保管人／使用人為本人，或同組代理轉移開啟時符合雙軌範圍（`isAssetInUserGroupScope_`）的財產。一般使用者目前沒有開啟此彈窗的入口（2026-10-19 起待列印卡片僅管理員視角），後端範圍為縱深防護。
+  3. 清單：財產編號／名稱／目前保管人／使用人／地點／轉移筆數／狀態／最近申請時間；狀態依序 待接收 → 待列印（有已完成且總表已上傳欄非 V）→ 已列印 → 無有效轉移；篩選鈕 全部／待接收／待列印／已列印（附筆數）；預設最近申請時間新到舊（無時間置後），表頭三態排序；每頁 50 筆；搜尋涵蓋財產欄位與歷程中所有保管人、使用人、地點、申請人、審核者。
+  4. 點列展開時間軸（可同時展開多筆，由舊到新）：第幾筆、申請時間、審核時間、狀態、代理標籤、轉移類型（去前綴與括號）、申請人與審核者（HR 姓名，查無用 Email 前綴）、保管人／使用人／地點「舊 → 新」（有變動加粗標色；物品無使用人時隱藏）、文件連結。待接收新值虛線框＋「尚未接收」；已取消／已退回灰色刪除線，已退回加註「已還原為原值」。與上一筆**已完成**紀錄的新值不同（兩邊皆有值）時標黃色「與上一筆不連續（欄位）」；已取消／已退回不判斷也不作為比對基準。
+- 實作：後端新檔 `transfer_timeline.js`（`buildTransferTimelines_` 純函式分組＋`getTransferTimelines(assetCategory, forceUserScope)`，時間轉字串）；前端 `alpine_modals_print.html` 新增 `TransferTimelineLogic`（`<transfer-timeline-logic>` 區段，狀態／不連續／搜尋排序／分頁／typeCore 純函式）、`transferPrintModal` 的 `tl*` 狀態與方法（切到分頁才載入，依類別快取，載入失敗不自動重試，「重新整理」強制重載）、分頁 markup 與具名 CSS（`.tl-*`，避開凍結 Tailwind）。`transferringModal.transferTypeCore` 改委派 `TransferTimelineLogic.typeCore`。
+- 不在範圍：匯出 Excel、一般使用者入口、舊版頁面。
+- 驗證：`node scripts/test_transfer_timeline.mjs`（49 項：後端分組／排序／時間字串／姓名／代理標籤／範圍四情境、前端狀態／不連續／搜尋／排序／分頁／標籤、markup 繫結）；`node scripts/test_transfer_timeline_browser.mjs`（凍結 Tailwind class 檢查＋無頭 Chrome 真實 Alpine 24 項：延遲載入、分頁、多筆展開、不連續、刪除線、虛線框、篩選、搜尋、排序、類別快取、重新整理、無 Alpine 警告；測試頁關閉 transition，因無頭模式不產生畫格）。檔案：`transfer_timeline.js`、`alpine_modals_print.html`、`scripts/test_transfer_timeline*.mjs`、`scripts/test_transfer_applicant_label.mjs`。
+
 ### 2026-11-26 轉移申請紀錄「轉移類型」（O 欄）代理紀錄加註申請人
 - 需求：同組代理轉移的 O 欄只寫原保管人，申請操作人員只在 Q 欄留 Email，看不出是誰代為申請。
 - 規則（`transfer_applicant_label.js`，申請寫入與回填共用）：`【同組代理】`／`【管理員代理】` 紀錄在同一組括號內補申請人，例如 `【同組代理】保管人+地點（原保管人：王小明，申請人：李大華）`；姓名取 HR `emailToName`，查不到用 Email 前綴；一般轉移不加。`normalizeTransferType_` 原本就移除整組括號，權限與實驗組判斷不受影響。
 - 實作：`code.js` 的 `processBatchTransferApplication` 組出代理標記後呼叫 `appendApplicantToTransferType_`。舊紀錄回填：GAS 編輯器執行 `previewTransferApplicantBackfill()` 預覽、`applyTransferApplicantBackfill()` 寫入（皆需管理員；條件為代理紀錄、Q 欄有 Email、尚未含「申請人：」，不分狀態，可重複執行；Q 欄空白者列為無法回填；只寫 O 欄、寫入前比對當下值、ScriptLock）。
-- 連帶修正：列印轉移申請單彈窗的類型標籤（`transferTypeCore`）先去掉 `【…】` 前綴與全形括號再判斷，修正「原保管人」使純地點代理轉移被標成「保管人」。舊版 `userstate_alpine.html` 同病未修。
-- 驗證：`node scripts/test_transfer_applicant_label.mjs`（32 項：姓名來源、格式、`normalizeTransferType_`、列印標籤、回填規劃、寫入點）。檔案：`transfer_applicant_label.js`、`code.js`、`alpine_modals_print.html`、`scripts/test_transfer_applicant_label.mjs`。
+- 連帶修正：「轉移中資產 - 追蹤與取消」彈窗（`transferringModal`，位於 `alpine_modals_print.html`）的類型標籤先去掉 `【…】` 前綴與全形括號再判斷（2026-11-27 起共用 `TransferTimelineLogic.typeCore`），修正「原保管人」使純地點代理轉移被標成「保管人」。舊版 `userstate_alpine.html` 同病未修。
+- 驗證：`node scripts/test_transfer_applicant_label.mjs`（32 項：姓名來源、格式、`normalizeTransferType_`、轉移中彈窗標籤、回填規劃、寫入點）。檔案：`transfer_applicant_label.js`、`code.js`、`alpine_modals_print.html`、`scripts/test_transfer_applicant_label.mjs`。
 
 ### 2026-11-13 批次匯入（財產）欄位名稱別名：存置地點／保管人(名稱)／使用人(名稱) 免精確比對
 - 需求：來源檔的表頭常是「存置地點(名稱)」「保管人(名稱)」「使用人(名稱)」，原本 `buildHeaderMap` 只做 `trim()` 精確比對 → 必填欄對不上整份檔案 `throw` 中止；更糟的是選填的「使用人(名稱)」被當成不認識的欄位**靜默忽略**，每列自動回退成保管人，資料默默寫錯、沒有任何警告。

@@ -40,6 +40,53 @@
         opacity: 0.5;
         cursor: not-allowed;
     }
+    /* 財產轉移歷程分頁（spec 2026-11-27）：具名 class，避開凍結 Tailwind 缺漏 */
+    .tl-filter-group { display: inline-flex; flex-wrap: wrap; gap: 0.375rem; margin-left: 0.5rem; }
+    .tl-filter-btn { padding: 0.25rem 0.75rem; font-size: 0.8125rem; border: 1px solid #d8b4fe; border-radius: 9999px; background: #ffffff; color: #6b21a8; cursor: pointer; transition: background-color 0.15s ease; }
+    .tl-filter-btn:hover { background: #f3e8ff; }
+    .tl-filter-btn--active { background: #9333ea; border-color: #9333ea; color: #ffffff; }
+    .tl-filter-btn--active:hover { background: #7e22ce; }
+    .tl-table { border-collapse: collapse; }
+    .tl-col-toggle { width: 36px; color: #9333ea; }
+    .tl-asset-row { cursor: pointer; border-top: 1px solid #e2e8f0; }
+    .tl-asset-row:hover { background-color: #faf5ff; }
+    .tl-asset-row--open { background-color: #f3e8ff; }
+    .tl-detail-cell { padding: 0.75rem 1rem 1rem 2.75rem; background: #fcfaff; border-top: 1px dashed #e9d5ff; }
+    .tl-badge { display: inline-block; padding: 0.125rem 0.5rem; font-size: 0.75rem; font-weight: 500; border-radius: 0.25rem; white-space: nowrap; }
+    .tl-badge--receive { background: #e0f2fe; color: #075985; }
+    .tl-badge--print { background: #fef3c7; color: #92400e; }
+    .tl-badge--printed { background: #dcfce7; color: #166534; }
+    .tl-badge--done { background: #ede9fe; color: #5b21b6; }
+    .tl-badge--none { background: #f1f5f9; color: #64748b; }
+    .tl-steps { list-style: none; margin: 0; padding: 0 0 0 1rem; border-left: 2px solid #d8b4fe; }
+    .tl-step { position: relative; padding: 0.5rem 0 0.75rem 0.75rem; }
+    .tl-step::before { content: ''; position: absolute; left: -1.4rem; top: 0.85rem; width: 0.75rem; height: 0.75rem; border-radius: 9999px; background: #9333ea; border: 2px solid #ffffff; }
+    .tl-step--pending::before { background: #0ea5e9; }
+    .tl-step--inactive::before { background: #cbd5e1; }
+    .tl-step-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+    .tl-step-seq { font-weight: 700; color: #6b21a8; }
+    .tl-step-time { color: #334155; }
+    .tl-step-review { color: #64748b; font-size: 0.75rem; }
+    .tl-proxy { padding: 0.125rem 0.5rem; font-size: 0.75rem; border-radius: 0.25rem; background: #fae8ff; color: #86198f; }
+    .tl-type { font-size: 0.75rem; color: #475569; }
+    .tl-warn { padding: 0.125rem 0.5rem; font-size: 0.75rem; border-radius: 0.25rem; background: #fef9c3; color: #854d0e; border: 1px solid #fde047; }
+    .tl-step-people { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 0.25rem; font-size: 0.8125rem; color: #475569; }
+    .tl-step-fields { display: flex; flex-wrap: wrap; gap: 0.25rem 1.5rem; margin-top: 0.375rem; }
+    .tl-field { display: inline-flex; align-items: center; gap: 0.375rem; }
+    .tl-field-label { font-size: 0.75rem; color: #64748b; }
+    .tl-arrow { color: #94a3b8; }
+    .tl-new--changed { font-weight: 700; color: #7e22ce; }
+    .tl-new--proposed { padding: 0 0.25rem; border: 1px dashed #0ea5e9; border-radius: 0.25rem; }
+    .tl-step--inactive .tl-step-fields, .tl-step--inactive .tl-step-people { color: #94a3b8; text-decoration: line-through; }
+    .tl-step--inactive .tl-new--changed { color: #94a3b8; }
+    .tl-step-note { margin-top: 0.25rem; font-size: 0.75rem; color: #0369a1; }
+    .tl-step--inactive .tl-step-note { color: #64748b; }
+    .tl-doc-link { display: inline-block; margin-top: 0.25rem; font-size: 0.8125rem; color: #9333ea; }
+    .tl-doc-link:hover { color: #6b21a8; }
+    .tl-pager { display: flex; align-items: center; justify-content: flex-end; gap: 0.75rem; margin-top: 0.75rem; font-size: 0.875rem; color: #475569; }
+    .tl-pager-btn { padding: 0.25rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 0.375rem; background: #ffffff; cursor: pointer; }
+    .tl-pager-btn:hover { background: #f8fafc; }
+    .tl-pager-btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .transfer-sortable-th {
         cursor: pointer;
         white-space: nowrap;
@@ -225,10 +272,7 @@ document.addEventListener('alpine:init', function () {
             oldUser: function (a) { return a.oldUser || a.userName || ''; },
             userHasChange: function (a) { var newUser = a.newUser || ''; return newUser && this.oldUser(a) !== newUser; },
             locationHasChange: function (a) { return a.newLocation && a.oldLocation !== a.newLocation; },
-            // 去掉代理前綴與全形括號註記（原保管人／申請人）再判斷，避免「原保管人」誤判為保管人轉移
-            transferTypeCore: function (a) {
-                return String(a.transferType || '').replace(/^【[^】]*】/, '').replace(/（[^）]*）/g, '').trim() || '地點';
-            },
+            transferTypeCore: function (a) { return TransferTimelineLogic.typeCore(a.transferType); },
             transferTypeLabel: function (a) {
                 var t = this.transferTypeCore(a);
                 if (t.indexOf('保管人') !== -1 && t.indexOf('使用人') !== -1) return '保管人+使用人';
@@ -628,12 +672,147 @@ document.addEventListener('alpine:init', function () {
         };
     });
 
+    // <transfer-timeline-logic>（財產轉移歷程分頁純函式，spec 2026-11-27；scripts/test_transfer_timeline.mjs 擷取此段測試）
+    var TransferTimelineLogic = window.TransferTimelineLogic = (function () {
+        var PAGE_SIZE = 50;
+        var STATUS_OPTIONS = ['全部', '待接收', '待列印', '已列印'];
+        var FIELDS = [
+            { key: 'keeper', label: '保管人', old: 'oldKeeper', 'new': 'newKeeper' },
+            { key: 'user', label: '使用人', old: 'oldUser', 'new': 'newUser' },
+            { key: 'location', label: '地點', old: 'oldLocation', 'new': 'newLocation' }
+        ];
+        function str(v) { return v === null || v === undefined ? '' : String(v).trim(); }
+        function isInactive(status) { return status === '已取消' || status === '已退回'; }
+        // 去掉代理前綴與全形括號註記（原保管人／申請人），避免「原保管人」誤判為保管人轉移
+        function typeCore(transferType) {
+            return str(transferType).replace(/^【[^】]*】/, '').replace(/（[^）]*）/g, '').trim() || '地點';
+        }
+
+        // 財產層級狀態：待接收 > 待列印／已列印（有已完成時依總表已上傳欄）> 無有效轉移
+        function assetStatus(records, isUploaded) {
+            var recs = records || [];
+            if (recs.some(function (r) { return r.status === '待接收'; })) return '待接收';
+            if (!recs.some(function (r) { return r.status === '已完成'; })) return '無有效轉移';
+            return isUploaded ? '已列印' : '待列印';
+        }
+
+        // 標記每筆的變動欄位與不連續（只和上一筆「已完成」比對；已取消／已退回不判斷也不作為基準）
+        function annotateRecords(records) {
+            var prevDone = null;
+            return (records || []).map(function (r) {
+                var inactive = isInactive(r.status);
+                var changes = {};
+                var breaks = [];
+                FIELDS.forEach(function (f) {
+                    var o = str(r[f.old]);
+                    var n = str(r[f['new']]);
+                    changes[f.key] = !!n && n !== o;
+                    if (!inactive && prevDone) {
+                        var p = str(prevDone[f['new']]) || str(prevDone[f.old]);
+                        if (p && o && p !== o) breaks.push(f.label);
+                    }
+                });
+                var out = Object.assign({}, r, {
+                    inactive: inactive,
+                    pendingReceive: r.status === '待接收',
+                    changes: changes,
+                    discontinuity: breaks
+                });
+                if (r.status === '已完成') prevDone = r;
+                return out;
+            });
+        }
+
+        function buildSearchText(asset) {
+            var parts = [asset.assetId, asset.assetName, asset.assetAlias, asset.modelBrand,
+                asset.currentKeeper, asset.currentUser, asset.currentLocation];
+            (asset.records || []).forEach(function (r) {
+                parts.push(r.oldKeeper, r.newKeeper, r.oldUser, r.newUser, r.oldLocation, r.newLocation, r.applicantName, r.approverName);
+            });
+            return parts.map(str).filter(Boolean).join('\n').toUpperCase();
+        }
+
+        function decorate(assets) {
+            return (assets || []).map(function (a) {
+                return Object.assign({}, a, {
+                    records: annotateRecords(a.records),
+                    status: assetStatus(a.records, a.isUploaded),
+                    recordCount: (a.records || []).length,
+                    searchText: buildSearchText(a)
+                });
+            });
+        }
+
+        // opts: { search, status, sortCol, sortDir }；預設依最近申請時間由新到舊（無時間者置後）
+        function filterAndSort(rows, opts) {
+            opts = opts || {};
+            var kw = str(opts.search).toUpperCase();
+            var status = opts.status || '全部';
+            var out = (rows || []).filter(function (a) {
+                if (status !== '全部' && a.status !== status) return false;
+                return !kw || a.searchText.indexOf(kw) !== -1;
+            });
+            var col = opts.sortCol, dir = opts.sortDir;
+            if (!col || !dir) {
+                return out.sort(function (a, b) {
+                    var x = a.latestAppTimeMs, y = b.latestAppTimeMs;
+                    var xn = x === null || x === undefined, yn = y === null || y === undefined;
+                    if (xn || yn) return xn === yn ? 0 : (xn ? 1 : -1);
+                    return y - x;
+                });
+            }
+            var sign = dir === 'desc' ? -1 : 1;
+            return out.sort(function (a, b) {
+                var c;
+                if (col === 'latestAppTime') {
+                    // 無時間者不論升降冪一律置後
+                    var an = a.latestAppTimeMs === null || a.latestAppTimeMs === undefined;
+                    var bn = b.latestAppTimeMs === null || b.latestAppTimeMs === undefined;
+                    if (an || bn) return an === bn ? 0 : (an ? 1 : -1);
+                    c = a.latestAppTimeMs - b.latestAppTimeMs;
+                }
+                else if (col === 'recordCount') c = a.recordCount - b.recordCount;
+                else c = str(a[col]).localeCompare(str(b[col]), 'zh-TW', { numeric: true });
+                return c * sign;
+            });
+        }
+
+        function paginate(rows, page) {
+            var total = (rows || []).length;
+            var pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+            var p = Math.min(Math.max(1, Math.floor(page) || 1), pageCount);
+            var start = (p - 1) * PAGE_SIZE;
+            return { rows: (rows || []).slice(start, start + PAGE_SIZE), page: p, pageCount: pageCount, total: total,
+                from: total ? start + 1 : 0, to: Math.min(start + PAGE_SIZE, total) };
+        }
+
+        function countByStatus(rows, status) {
+            if (status === '全部') return (rows || []).length;
+            return (rows || []).filter(function (a) { return a.status === status; }).length;
+        }
+
+        var ASSET_BADGE = { '待接收': 'tl-badge--receive', '待列印': 'tl-badge--print', '已列印': 'tl-badge--printed', '無有效轉移': 'tl-badge--none' };
+        var RECORD_BADGE = { '待接收': 'tl-badge--receive', '已完成': 'tl-badge--done', '已取消': 'tl-badge--none', '已退回': 'tl-badge--none' };
+        function assetBadgeClass(status) { return 'tl-badge ' + (ASSET_BADGE[status] || 'tl-badge--none'); }
+        function recordBadgeClass(status) { return 'tl-badge ' + (RECORD_BADGE[status] || 'tl-badge--none'); }
+
+        return { PAGE_SIZE: PAGE_SIZE, STATUS_OPTIONS: STATUS_OPTIONS, FIELDS: FIELDS, typeCore: typeCore,
+            assetStatus: assetStatus, annotateRecords: annotateRecords, buildSearchText: buildSearchText, decorate: decorate,
+            filterAndSort: filterAndSort, paginate: paginate, countByStatus: countByStatus,
+            assetBadgeClass: assetBadgeClass, recordBadgeClass: recordBadgeClass };
+    })();
+    // </transfer-timeline-logic>
+
     /* ===== TransferPrintModal(舊頁 8553-8981) ===== */
     Alpine.data('transferPrintModal', function () {
         return {
             selectedCategory: '財產', selectedIds: [], selectAll: false, isGenerating: false, isRollingBack: false,
             activeTab: 'pending',
             historyRecords: [], isLoadingHistory: false, historyError: '', hasHistoryLoaded: false, historyLoadedCategory: '',
+            // 財產轉移歷程分頁（spec 2026-11-27）：依類別快取已加工資料
+            tlData: {}, tlLoading: false, tlError: '', tlErrorCategory: '',
+            tlSearch: '', tlStatus: '全部', tlSortCol: null, tlSortDir: null, tlPageNo: 1, tlExpanded: {},
+            tlStatusOptions: TransferTimelineLogic.STATUS_OPTIONS, tlFields: TransferTimelineLogic.FIELDS,
             filters: { search: '' },
             sortCol: null,
             sortDir: null,
@@ -658,6 +837,17 @@ document.addEventListener('alpine:init', function () {
                     self.filters.search = '';
                     self.sortCol = null; self.sortDir = null;
                     self.historyRecords = []; self.historyError = ''; self.hasHistoryLoaded = false; self.historyLoadedCategory = '';
+                    self.tlPageNo = 1; self.tlExpanded = {};
+                });
+                ['tlSearch', 'tlStatus', 'tlSortCol', 'tlSortDir'].forEach(function (key) {
+                    self.$watch(key, function () { self.tlPageNo = 1; });
+                });
+                Alpine.effect(function () {
+                    if (self.activeTab !== 'timeline') return;
+                    if (self.tlLoading) return;
+                    var category = self.selectedCategory;
+                    if (self.tlData[category] || self.tlErrorCategory === category) return;
+                    self.loadTimelines(false);
                 });
                 this.$watch('filters.search', function () {
                     self.updateSelectAllState();
@@ -779,6 +969,54 @@ document.addEventListener('alpine:init', function () {
                     })
                     .withFailureHandler(function (error) { alert('載入失敗：' + (error.message || error)); self.isGenerating = false; })
                     .getAdminName();
+            },
+            get tlAssets() { return this.tlData[this.selectedCategory] || []; },
+            get tlFiltered() {
+                return TransferTimelineLogic.filterAndSort(this.tlAssets, { search: this.tlSearch, status: this.tlStatus, sortCol: this.tlSortCol, sortDir: this.tlSortDir });
+            },
+            get tlPage() { return TransferTimelineLogic.paginate(this.tlFiltered, this.tlPageNo); },
+            tlTypeCore: function (transferType) { return TransferTimelineLogic.typeCore(transferType); },
+            tlStatusCount: function (status) { return TransferTimelineLogic.countByStatus(this.tlAssets, status); },
+            tlAssetBadge: function (status) { return TransferTimelineLogic.assetBadgeClass(status); },
+            tlRecordBadge: function (status) { return TransferTimelineLogic.recordBadgeClass(status); },
+            tlToggleSort: function (col) {
+                if (this.tlSortCol === col) {
+                    if (this.tlSortDir === 'asc') { this.tlSortDir = 'desc'; }
+                    else { this.tlSortDir = null; this.tlSortCol = null; }
+                } else { this.tlSortCol = col; this.tlSortDir = 'asc'; }
+            },
+            tlSortIcon: function (col) {
+                if (this.tlSortCol !== col) return 'fa-sort text-slate-300';
+                return this.tlSortDir === 'asc' ? 'fa-sort-up text-purple-700' : 'fa-sort-down text-purple-700';
+            },
+            tlIsExpanded: function (assetId) { return !!this.tlExpanded[assetId]; },
+            tlToggleExpand: function (assetId) {
+                var next = Object.assign({}, this.tlExpanded);
+                if (next[assetId]) delete next[assetId]; else next[assetId] = true;
+                this.tlExpanded = next;
+            },
+            tlGoPage: function (page) { this.tlPageNo = TransferTimelineLogic.paginate(this.tlFiltered, page).page; },
+            loadTimelines: function (force) {
+                var self = this;
+                var category = this.selectedCategory;
+                if (!force && this.tlData[category]) return;
+                this.tlLoading = true; this.tlError = ''; this.tlErrorCategory = '';
+                google.script.run
+                    .withSuccessHandler(function (res) {
+                        if (!res || !Array.isArray(res.assets)) {
+                            self.tlError = '載入失敗：資料格式錯誤'; self.tlErrorCategory = category;
+                        } else {
+                            var next = Object.assign({}, self.tlData);
+                            next[category] = TransferTimelineLogic.decorate(res.assets);
+                            self.tlData = next;
+                        }
+                        self.tlLoading = false;
+                    })
+                    .withFailureHandler(function (error) {
+                        self.tlError = '載入失敗：' + (error && error.message ? error.message : error);
+                        self.tlErrorCategory = category; self.tlLoading = false;
+                    })
+                    .getTransferTimelines(category, self.$store.app.viewMode === 'user');
             },
             loadHistoryRecords: function () {
                 var self = this;
@@ -1452,6 +1690,7 @@ document.addEventListener('alpine:init', function () {
                 <div class="flex">
                     <button @click="activeTab = 'pending'" class="px-4 py-3 font-medium text-sm border-b-2 transition-colors" :class="activeTab === 'pending' ? 'border-purple-600 text-purple-600' : 'border-transparent text-slate-500 hover:text-slate-700'">待列印清單</button>
                     <button @click="activeTab = 'history'" class="px-4 py-3 font-medium text-sm border-b-2 transition-colors" :class="activeTab === 'history' ? 'border-purple-600 text-purple-600' : 'border-transparent text-slate-500 hover:text-slate-700'">查看歷史紀錄</button>
+                    <button @click="activeTab = 'timeline'" class="px-4 py-3 font-medium text-sm border-b-2 transition-colors" :class="activeTab === 'timeline' ? 'border-purple-600 text-purple-600' : 'border-transparent text-slate-500 hover:text-slate-700'">財產轉移歷程</button>
                 </div>
             </div>
             <template x-if="activeTab === 'pending'">
@@ -1634,7 +1873,122 @@ document.addEventListener('alpine:init', function () {
                     </button>
                 </div>
             </div>
-            <div x-show="activeTab === 'history'" class="px-6 py-4 border-t bg-slate-50 flex justify-end shrink-0">
+            <!-- 財產轉移歷程分頁（spec 2026-11-27） -->
+            <template x-if="activeTab === 'timeline'">
+                <div class="print-modal-tab-body">
+                    <div class="px-6 py-3 border-b bg-purple-50/50 shrink-0 flex flex-wrap items-center justify-between gap-3">
+                        <div class="flex items-center flex-wrap gap-3">
+                            <label class="font-medium text-slate-700">財產類別：</label>
+                            <label class="inline-flex items-center cursor-pointer"><input type="radio" name="transferCategoryTimeline" value="財產" x-model="selectedCategory" class="mr-2"><span>財產</span></label>
+                            <label class="inline-flex items-center cursor-pointer"><input type="radio" name="transferCategoryTimeline" value="非消耗品" x-model="selectedCategory" class="mr-2"><span>非消耗品</span></label>
+                            <div class="tl-filter-group">
+                                <template x-for="opt in tlStatusOptions" :key="opt">
+                                    <button type="button" class="tl-filter-btn" :class="{ 'tl-filter-btn--active': tlStatus === opt }" @click="tlStatus = opt" x-text="opt + '（' + tlStatusCount(opt) + '）'"></button>
+                                </template>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-4 flex-wrap">
+                            <div class="transfer-search-container">
+                                <i class="fas fa-search transfer-search-icon"></i>
+                                <input type="text" x-model="tlSearch" placeholder="搜尋財產、人員、地點..." class="transfer-search-input">
+                                <button type="button" x-show="tlSearch" @click="tlSearch = ''" class="transfer-search-clear" title="清除搜尋"><i class="fas fa-times"></i></button>
+                            </div>
+                            <div class="text-sm text-slate-600 shrink-0">
+                                顯示 <span class="font-bold text-purple-600" x-text="tlFiltered.length"></span> / <span x-text="tlAssets.length"></span> 筆
+                            </div>
+                            <button type="button" @click="loadTimelines(true)" :disabled="tlLoading" class="text-sm text-purple-600 hover:text-purple-800 transition-colors"><i class="fas fa-sync-alt mr-1"></i>重新整理</button>
+                        </div>
+                    </div>
+                    <div class="print-modal-scroll-area p-6">
+                        <template x-if="tlLoading"><div class="flex items-center justify-center py-16"><div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-purple-600"></div><span class="ml-3 text-slate-600">載入中...</span></div></template>
+                        <template x-if="!tlLoading && tlError && tlErrorCategory === selectedCategory"><div class="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 tl-error" x-text="tlError"></div></template>
+                        <template x-if="!tlLoading && tlData[selectedCategory] && tlAssets.length === 0"><div class="text-center py-16 text-slate-500"><i class="fas fa-inbox text-5xl mb-4 text-slate-300"></i><p x-text="'目前沒有任何' + selectedCategory + '的轉移紀錄。'"></p></div></template>
+                        <template x-if="!tlLoading && tlAssets.length > 0 && tlFiltered.length === 0">
+                            <div class="text-center py-12 text-slate-500 tl-no-match"><i class="fas fa-filter text-3xl mb-2 text-slate-300"></i><p>查無符合條件的財產</p></div>
+                        </template>
+                        <template x-if="!tlLoading && tlFiltered.length > 0">
+                            <div>
+                                <div class="overflow-x-auto border rounded-lg">
+                                    <table class="w-full text-sm tl-table">
+                                        <thead class="bg-purple-50"><tr>
+                                            <th class="px-3 py-2 text-left tl-col-toggle"></th>
+                                            <th class="px-3 py-2 text-left transfer-sortable-th" @click="tlToggleSort('assetId')">財產編號 <i class="fas ml-1" :class="tlSortIcon('assetId')"></i></th>
+                                            <th class="px-3 py-2 text-left transfer-sortable-th" @click="tlToggleSort('assetName')">財產名稱 <i class="fas ml-1" :class="tlSortIcon('assetName')"></i></th>
+                                            <th class="px-3 py-2 text-left transfer-sortable-th" @click="tlToggleSort('currentKeeper')">目前保管人 <i class="fas ml-1" :class="tlSortIcon('currentKeeper')"></i></th>
+                                            <th class="px-3 py-2 text-left transfer-sortable-th" @click="tlToggleSort('currentUser')">目前使用人 <i class="fas ml-1" :class="tlSortIcon('currentUser')"></i></th>
+                                            <th class="px-3 py-2 text-left transfer-sortable-th" @click="tlToggleSort('currentLocation')">目前地點 <i class="fas ml-1" :class="tlSortIcon('currentLocation')"></i></th>
+                                            <th class="px-3 py-2 text-left transfer-sortable-th" @click="tlToggleSort('recordCount')">轉移筆數 <i class="fas ml-1" :class="tlSortIcon('recordCount')"></i></th>
+                                            <th class="px-3 py-2 text-left transfer-sortable-th" @click="tlToggleSort('status')">狀態 <i class="fas ml-1" :class="tlSortIcon('status')"></i></th>
+                                            <th class="px-3 py-2 text-left transfer-sortable-th" @click="tlToggleSort('latestAppTime')">最近申請時間 <i class="fas ml-1" :class="tlSortIcon('latestAppTime')"></i></th>
+                                        </tr></thead>
+                                        <template x-for="asset in tlPage.rows" :key="asset.assetId">
+                                            <tbody class="tl-asset-group">
+                                                <tr class="tl-asset-row" :class="{ 'tl-asset-row--open': tlIsExpanded(asset.assetId) }" @click="tlToggleExpand(asset.assetId)">
+                                                    <td class="px-3 py-2 tl-col-toggle"><i class="fas" :class="tlIsExpanded(asset.assetId) ? 'fa-chevron-down' : 'fa-chevron-right'"></i></td>
+                                                    <td class="px-3 py-2" x-text="asset.assetId"></td>
+                                                    <td class="px-3 py-2" x-text="asset.assetName"></td>
+                                                    <td class="px-3 py-2" x-text="asset.currentKeeper || '-'"></td>
+                                                    <td class="px-3 py-2" x-text="asset.currentUser || '-'"></td>
+                                                    <td class="px-3 py-2" x-text="asset.currentLocation || '-'"></td>
+                                                    <td class="px-3 py-2" x-text="asset.recordCount"></td>
+                                                    <td class="px-3 py-2"><span :class="tlAssetBadge(asset.status)" x-text="asset.status"></span></td>
+                                                    <td class="px-3 py-2" x-text="asset.latestAppTime || '-'"></td>
+                                                </tr>
+                                                <template x-if="tlIsExpanded(asset.assetId)">
+                                                    <tr class="tl-detail-row">
+                                                        <td colspan="9" class="tl-detail-cell">
+                                                            <ol class="tl-steps">
+                                                                <template x-for="rec in asset.records" :key="asset.assetId + '-' + rec.seq">
+                                                                    <li class="tl-step" :class="{ 'tl-step--inactive': rec.inactive, 'tl-step--pending': rec.pendingReceive }">
+                                                                        <div class="tl-step-head">
+                                                                            <span class="tl-step-seq" x-text="'第 ' + rec.seq + ' 筆'"></span>
+                                                                            <span class="tl-step-time" x-text="rec.appTime || '-'"></span>
+                                                                            <span class="tl-step-review" x-show="rec.reviewTime" x-text="'審核：' + rec.reviewTime"></span>
+                                                                            <span :class="tlRecordBadge(rec.status)" x-text="rec.status || '-'"></span>
+                                                                            <span class="tl-proxy" x-show="rec.proxyLabel" x-text="rec.proxyLabel"></span>
+                                                                            <span class="tl-type" x-text="tlTypeCore(rec.transferType)"></span>
+                                                                            <span class="tl-warn" x-show="rec.discontinuity.length > 0" x-text="'⚠ 與上一筆不連續（' + rec.discontinuity.join('、') + '）'"></span>
+                                                                        </div>
+                                                                        <div class="tl-step-people">
+                                                                            <span>申請人：<b x-text="rec.applicantName || '-'"></b></span>
+                                                                            <span>審核者：<b x-text="rec.approverName || '-'"></b></span>
+                                                                        </div>
+                                                                        <div class="tl-step-fields">
+                                                                            <template x-for="f in tlFields" :key="f.key">
+                                                                                <div class="tl-field" x-show="f.key !== 'user' || rec.oldUser || rec.newUser">
+                                                                                    <span class="tl-field-label" x-text="f.label"></span>
+                                                                                    <span class="tl-old" x-text="rec[f.old] || '-'"></span>
+                                                                                    <span class="tl-arrow">→</span>
+                                                                                    <span class="tl-new" :class="{ 'tl-new--changed': rec.changes[f.key], 'tl-new--proposed': rec.pendingReceive }" x-text="rec[f.new] || '-'"></span>
+                                                                                </div>
+                                                                            </template>
+                                                                        </div>
+                                                                        <div class="tl-step-note" x-show="rec.pendingReceive">尚未接收</div>
+                                                                        <div class="tl-step-note" x-show="rec.status === '已退回'">已退回，資產已還原為原值</div>
+                                                                        <a class="tl-doc-link" x-show="rec.docUrl" :href="rec.docUrl" target="_blank" rel="noopener noreferrer"><i class="fas fa-external-link-alt mr-1"></i>開啟文件</a>
+                                                                    </li>
+                                                                </template>
+                                                            </ol>
+                                                        </td>
+                                                    </tr>
+                                                </template>
+                                            </tbody>
+                                        </template>
+                                    </table>
+                                </div>
+                                <div class="tl-pager">
+                                    <span class="tl-pager-info" x-text="'第 ' + tlPage.from + '–' + tlPage.to + ' 筆，共 ' + tlPage.total + ' 筆'"></span>
+                                    <button type="button" class="tl-pager-btn tl-pager-prev" :disabled="tlPage.page <= 1" @click="tlGoPage(tlPage.page - 1)">上一頁</button>
+                                    <span class="tl-pager-page" x-text="tlPage.page + ' / ' + tlPage.pageCount"></span>
+                                    <button type="button" class="tl-pager-btn tl-pager-next" :disabled="tlPage.page >= tlPage.pageCount" @click="tlGoPage(tlPage.page + 1)">下一頁</button>
+                                </div>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+            </template>
+            <!-- /財產轉移歷程分頁 -->
+            <div x-show="activeTab === 'history' || activeTab === 'timeline'" class="px-6 py-4 border-t bg-slate-50 flex justify-end shrink-0">
                 <button @click="$store.app.closeTransferPrintModal()" class="px-4 py-2 text-slate-600 hover:bg-slate-100 rounded-lg transition-colors">關閉</button>
             </div>
         </div>
