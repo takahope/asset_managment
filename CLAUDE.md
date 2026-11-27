@@ -121,6 +121,13 @@ return {
   4. 「中心轉給駐站」選項文字改為「中心轉給駐站、駐站轉給駐站」，確認摘要改為「中心／駐站轉駐站｜…」；內部代碼 `station`、紀錄轉移類型「駐站轉移」與後端不動（後端本就不限制來源，駐站轉駐站已可用；同一駐管的兩站間轉移依既有規則為純地點轉移、直接完成）。
 - 驗證：`node scripts/test_transfer_mode_options.mjs`（26 項：執行兩元件實際程式碼，預設不選、未選送出提示、切換清空、摘要、無 Object.prototype 撞名、markup 順序／文字）；`node scripts/test_transfer_mode_options_browser.mjs`（無頭 Chrome 真實 Alpine 20 項：兩彈窗的選項順序、文字、灰色說明與提示、未選送出、只有一般轉移顯示勾選、切換後勾選已清空、無 Alpine 警告）。檔案：`alpine_modals_single.html`、`alpine_modals_batch.html`、`scripts/test_transfer_mode_options*.mjs`。
 
+### 2026-11-27 設定「待列印卡片可見」開關＋列印後狀態更新補權限檢查
+- 需求：資料更新承辦窗口忙不過來，需讓一般使用者自行列印報廢／轉移申請單；2026-10-19 隱藏的卡片與連動改由開關控制，關閉時與改版前相同。
+- 規則：Script Property `PRINT_TODO_USER_VISIBLE`（`'true'` 才開，預設關；`isPrintTodoUserVisible_()`），設定頁「一般設定」開關「待列印卡片可見」。前端經 `getUserStateCore`／bundle 的 `printTodoUserVisible` 取得（一般使用者讀不到 `getSystemSettings`），store getter `canSeePrintTodo` = `isAdminView || printTodoUserVisible`，套用於 `isTodoCardVisible`（兩張待列印卡與紅色待辦總數）與 `showSuccessPrompt` 的 `requiresPrint`；後端純地點轉移與報廢申請訊息以 `isAdmin || isPrintTodoUserVisible_()` 選「請列印…申請單」字樣。管理員使用者視角依開關。儲存後 `applyPrintTodoUserVisible` 即時套用。
+- 權限補強（不論開關）：`processUploadConfirmation`（列印轉移單後設已上傳 V）與 `processScrapConfirmation`（報廢中 → 已報廢）原本無任何權限檢查（任何白名單使用者可改他人財產），改以 `buildPrintConfirmScope_` 限管理員全部、一般使用者限本人保管／使用或同組代理範圍（轉移看 `isGroupProxyTransferEnabled`、報廢看 `isGroupProxyScrapEnabled`），略過者訊息附「（N 筆因權限不足已略過）」。轉移的上傳確認另認「最新一筆已完成紀錄的新保管人／使用人」（`buildLatestCompletedTransferEmails_`，與待列印清單、`createTransferDoc` 同依據），避免總表保管人被改後列印者無法確認。`getScrapDriveFiles`（列出報廢輸出資料夾全部文件）原無權限檢查，改限管理員，報廢彈窗「已生成文件」分頁亦僅 `$store.app.isAdmin` 顯示。
+- 連帶：報廢彈窗「列印已報廢資產」分頁僅 `$store.app.isAdmin` 顯示（`createScrapDocByDateRange` 本就限管理員）；操作手冊兩卡說明改為「預設僅管理員／承辦窗口可見，可於設定開放給一般使用者」。
+- 驗證：`node scripts/test_print_todo_user_visible.mjs`（22 項：開關 helper、接線、兩函式以 stub 執行的管理員／本人／同組開關／轉移紀錄依據情境、報廢文件清單限管理員）、`node scripts/test_todo_card_visibility.mjs`（16 項，新增開關開關、使用者視角、缺值、成功提示、即時套用、markup）。規格：`docs/superpowers/specs/2026-11-27-print-todo-user-visible-design.md`。
+
 ### 2026-11-27 轉移申請：所有模式略過「無實際變更」的財產；進階批次清單正確區分成功／略過／失敗
 - 症狀：歷程中出現保管人、使用人、地點前後完全相同的「駐站回送收案組」紀錄。收案組模式自動帶入設定的收案保管人與收案地點，財產已在收案組時再送一次就寫出空轉紀錄（無需接收 → 直接已完成、清空已上傳欄 → 進入待列印清單）。
 - 根因：`processBatchTransferApplication` 只有一般轉移在「無變更」時略過；駐站／資訊組回送／收案組回送／資訊組轉出／實驗組轉移直接固定類型不比對。另比對 Email 未轉小寫去空白、物品總表（無使用人欄）在固定模式恆判使用人變更。
@@ -187,6 +194,7 @@ return {
 - 連帶：成功提示的「前往列印申請單」按鈕由 `showSuccessPrompt` 集中把關（`requiresPrint` 僅 `isAdminView` 時為真）；`code.js` 結果訊息（純地點轉移、報廢申請）非管理員改為「轉移／報廢申請單將由資料更新承辦窗口統一列印。」，管理員維持「請列印…申請單」（前端以此字樣判斷 `requiresPrint`，新字樣刻意不含「請列印」「需列印」）；`operation_manual_srcdoc.html` 標註兩張卡僅管理員／承辦窗口可見並修正錯字「待列印報轉移申請單」。後端僅改訊息文字，權限與資料未變。
 - 已接受的副作用：一般使用者失去列印彈窗內的「退回轉移」（接收後唯一入口，改由承辦窗口／管理員代為退回）與「批次取消報廢」（資產列仍可逐筆取消）。後端權限未收緊。
 - 驗證：`node scripts/test_todo_card_visibility.mjs`（9 項）。規格：`docs/superpowers/specs/2026-10-19-hide-print-todo-cards-design.md`。
+- 2026-11-27 起可由設定「待列印卡片可見」開關恢復上述三處（見該日條目）。
 
 ### 2026-10-02 轉移彈窗下拉選單改為可搜尋單選下拉（比照主頁篩選區）
 - 需求：單筆／批次轉移彈窗的下拉選單只能捲動挑選；希望與主頁篩選區下拉一樣，點開後搜尋框就在下拉面板內，輸入關鍵字即時看到篩選結果。

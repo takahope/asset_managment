@@ -480,6 +480,7 @@
             showInventoryMgmtModal: false,
             showModelSettingModal: false,
             inventoryFeatureEnabled: true,
+            printTodoUserVisible: false, // 待列印卡片是否對一般使用者開放（設定「待列印卡片可見」，spec 2026-11-27）
             userEmailNotifyEnabled: true,     // ✨ 開機由 core.userEmailNotifyEnabled 覆寫
             locationErrorMode: 'immediate',   // ✨ 開機由 core.locationErrorMode 覆寫
             locationErrorCount: 0,            // ✨ 待確認財產卡片計數
@@ -525,6 +526,10 @@
             /* ── 衍生狀態(getter;對應舊頁 useMemo) ── */
             get isAdminView() {
                 return this.isAdmin && this.viewMode === 'admin';
+            },
+            // 待列印卡片／列印按鈕是否可見：管理員視角，或設定開放給一般使用者（spec 2026-11-27）
+            get canSeePrintTodo() {
+                return this.isAdminView || !!this.printTodoUserVisible;
             },
             get isAdvancedMode() {
                 return this.cartSnapshot.mode === 'ADVANCED';
@@ -629,7 +634,7 @@
             // 待辦卡片顯示規則：待列印報廢／轉移申請單僅限管理員視角（列印由承辦窗口／管理員負責）
             isTodoCardVisible: function (cardId) {
                 if (cardId === 'scrapPending' || cardId === 'transferPending') {
-                    return this.isAdminView;
+                    return this.canSeePrintTodo;
                 }
                 return true;
             },
@@ -1271,6 +1276,7 @@
                             refs.viewModeInitialized = true;
                         }
                         self.inventoryFeatureEnabled = core.inventoryEnabled !== false;
+                        self.printTodoUserVisible = !!core.printTodoUserVisible;
                         self.userEmailNotifyEnabled = core.userEmailNotifyEnabled !== false;
                         self.locationErrorMode = core.locationErrorMode === 'queue' ? 'queue' : 'immediate';
                         // 核心資料就緒 → 主表格立即顯示，不等待次要資料
@@ -1352,6 +1358,7 @@
                                 console.warn('載入盤點資料失敗或無資料');
                             }
                         }
+                        if (secondary.printTodoUserVisible !== undefined) self.printTodoUserVisible = !!secondary.printTodoUserVisible;
                         self.transferPendingCount = typeof secondary.transferCount === 'number' ? secondary.transferCount : 0;
                         if (secondary.transfer && !secondary.transfer.error) {
                             self.transferOptions = secondary.transfer;
@@ -1509,6 +1516,10 @@
             // (改良自舊頁 14317-14335:舊頁開啟時呼叫 loadData() 整頁重載+全螢幕遮罩進度條;
             //  改為只呼叫 loadInventoryFeatureData() 背景載入盤點資料,用右上角 toast 顯示進度,
             //  儀表板卡片/統計數字因 store 狀態更新而原地出現,不打斷使用者當前畫面)
+            // 「待列印卡片可見」開關套用（設定 modal 儲存成功後呼叫）：卡片與待辦總數由 getter 即時重算
+            applyPrintTodoUserVisible: function (next) {
+                this.printTodoUserVisible = !!next;
+            },
             applyInventoryFeatureState: function (next) {
                 this.inventoryFeatureEnabled = next;
                 if (next) {
@@ -2721,7 +2732,7 @@
                     message: params.message || '',
                     actionType: params.actionType || null,
                     // 列印由承辦窗口／管理員負責：非管理員視角不顯示「前往列印申請單」
-                    requiresPrint: !!params.requiresPrint && this.isAdminView,
+                    requiresPrint: !!params.requiresPrint && this.canSeePrintTodo,
                     waitReview: params.waitReview || false
                 };
             },

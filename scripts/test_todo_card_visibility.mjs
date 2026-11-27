@@ -21,6 +21,8 @@ function extractMember(src, head) {
 }
 const members = [
   extractMember(storeHtml, 'get isAdminView()'),
+  extractMember(storeHtml, 'get canSeePrintTodo()'),
+  extractMember(storeHtml, 'applyPrintTodoUserVisible: function'),
   extractMember(storeHtml, 'isTodoCardVisible: function'),
   extractMember(storeHtml, 'get sidebarPendingTotal()'),
   extractMember(storeHtml, 'showSuccessPrompt: function')
@@ -116,5 +118,62 @@ check(() => {
   store.showSuccessPrompt({ actionType: 'SCRAP' });
   assert.strictEqual(store.successPromptData.requiresPrint, false);
 }, '管理員視角：成功提示依 requiresPrint 顯示列印按鈕');
+
+// ---------- 2026-11-27 待列印卡片可見開關 ----------
+check(() => {
+  const { store, visibleIds } = setup('user', counts);
+  store.printTodoUserVisible = false;
+  assert.strictEqual(visibleIds(), USER_IDS);
+  assert.strictEqual(store.sidebarPendingTotal, 103);
+}, 'T-off 開關關閉：一般使用者仍隱藏兩張待列印卡');
+
+check(() => {
+  const { store, visibleIds } = setup('user', counts);
+  store.printTodoUserVisible = true;
+  assert.strictEqual(visibleIds(), ALL_IDS);
+  assert.strictEqual(store.sidebarPendingTotal, 127);
+}, 'T-on 開關開啟：一般使用者可見 7 張卡並計入待辦總數');
+
+check(() => {
+  const { store, visibleIds } = setup('admin', counts);
+  store.viewMode = 'user';
+  store.printTodoUserVisible = false;
+  assert.strictEqual(visibleIds(), USER_IDS);
+  store.printTodoUserVisible = true;
+  assert.strictEqual(visibleIds(), ALL_IDS);
+}, 'T-admin-userview 管理員使用者視角依開關決定');
+
+check(() => {
+  const { store, visibleIds } = setup('user', counts);
+  assert.strictEqual(store.printTodoUserVisible, undefined);
+  assert.strictEqual(visibleIds(), USER_IDS);
+}, 'T-undefined 旗標缺值視為關閉');
+
+check(() => {
+  const { store } = setup('user', counts);
+  store.printTodoUserVisible = true;
+  store.showSuccessPrompt({ actionType: 'TRANSFER', requiresPrint: true });
+  assert.strictEqual(store.successPromptData.requiresPrint, true);
+}, 'T-prompt 開關開啟：一般使用者成功提示顯示「前往列印申請單」');
+
+check(() => {
+  const { store } = setup('user', counts);
+  store.applyPrintTodoUserVisible(true);
+  assert.strictEqual(store.isTodoCardVisible('scrapPending'), true);
+  store.applyPrintTodoUserVisible(false);
+  assert.strictEqual(store.isTodoCardVisible('transferPending'), false);
+}, 'T-apply 設定儲存後即時套用');
+
+const settingHtml = fs.readFileSync(path.join(ROOT, 'alpine_model_setting.html'), 'utf8');
+const printHtml = fs.readFileSync(path.join(ROOT, 'alpine_modals_print.html'), 'utf8');
+check(() => {
+  assert.ok(settingHtml.includes('待列印卡片可見'), '設定頁開關標題');
+  assert.ok(settingHtml.includes('@click="printTodoUserVisible = !printTodoUserVisible"'), '開關繫結');
+  assert.ok(settingHtml.includes('printTodoUserVisible: self.printTodoUserVisible'), '儲存帶入');
+  assert.ok(settingHtml.includes('self.printTodoUserVisible = !!settings.printTodoUserVisible'), '讀取設定');
+  assert.ok(settingHtml.includes('self.$store.app.applyPrintTodoUserVisible(self.printTodoUserVisible)'), '儲存後套用');
+  assert.ok(/x-show="\$store\.app\.isAdmin"[^>]*activeTab = 'byDate'|activeTab = 'byDate'[^>]*x-show="\$store\.app\.isAdmin"/.test(printHtml), '列印已報廢資產分頁僅管理員');
+  assert.ok((storeHtml.match(/self\.printTodoUserVisible = !!\w+\.printTodoUserVisible;/g) || []).length >= 2, '首頁 core 與 bundle 皆套用旗標');
+}, 'markup 與資料接線');
 
 console.log('✅ 待辦卡片顯示規則：' + passed + ' 項通過');

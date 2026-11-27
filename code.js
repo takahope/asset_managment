@@ -498,6 +498,19 @@ function isGroupProxyTransferEnabled() {
  * 預設啟用（保留現狀）：未設定或非 'false' 皆視為開啟，只有明確為 'false' 才關閉。
  * 關閉時頁面載入會跳過盤點資料，加快載入速度。
  */
+/**
+ * 待列印卡片可見開關（spec 2026-11-27-print-todo-user-visible）：開啟時一般使用者也能看見並列印
+ * 待列印報廢／轉移申請單（恢復 2026-10-19 隱藏的卡片、列印按鈕與「請列印」訊息）。預設關閉。
+ */
+function isPrintTodoUserVisible_() {
+  try {
+    return PropertiesService.getScriptProperties().getProperty('PRINT_TODO_USER_VISIBLE') === 'true';
+  } catch (e) {
+    Logger.log('isPrintTodoUserVisible_ 讀取失敗：' + e.message);
+    return false;
+  }
+}
+
 function isInventoryFeatureEnabled() {
   try {
     const props = PropertiesService.getScriptProperties();
@@ -1350,6 +1363,7 @@ function getUserStateCore(forceUserScope) {
       appUrl:            appUrl,
       userState:         userState,
       inventoryEnabled:  isInventoryFeatureEnabled(), // 廉價旗標，前端需先知道以決定是否顯示盤點
+      printTodoUserVisible: isPrintTodoUserVisible_(), // 待列印卡片是否對一般使用者開放
       locationErrorMode: getLocationErrorMode_(),      // ✨ 位置有誤執行模式（immediate/queue），前端按鈕分流用
       userEmailNotifyEnabled: isUserEmailEnabled(),    // ✨ 一般使用者郵件通知開關狀態
       timings:           timings
@@ -1427,6 +1441,7 @@ function getUserStateBundle(forceUserScope) {
       appUrl:           safeBundleCall_(() => getAppUrl(), ''),
       userState:        userState,
       inventoryEnabled: isInventoryFeatureEnabled(),
+      printTodoUserVisible: isPrintTodoUserVisible_(),
       inventory:        secondary.inventory,
       transferCount:    secondary.transferCount,
       transfer:         secondary.transfer,
@@ -2340,7 +2355,9 @@ function processBatchTransferApplication(formData) {
         MailApp.sendEmail(notifyEmails.join(','), subject, body);
       }
       // 列印由承辦窗口／管理員負責：非管理員改提示由承辦窗口統一列印（前端以「請列印」字樣判斷是否顯示列印按鈕）
-      resultMessage = isAdmin
+      // 「待列印卡片可見」開啟時一般使用者自行列印，改回請列印字樣
+      const canPrintSelf = isAdmin || isPrintTodoUserVisible_();
+      resultMessage = canPrintSelf
         ? `${autoCompletedApps.length} 筆財產地點已變更！請列印轉移申請單。`
         : `${autoCompletedApps.length} 筆財產地點已變更！轉移申請單將由資料更新承辦窗口統一列印。`;
     }
@@ -3462,6 +3479,46 @@ function getAssetsForUpdate() {
 }
 
 /**
+ * 列印後狀態更新（processUploadConfirmation／processScrapConfirmation）的權限範圍（spec 2026-11-27-print-todo-user-visible）
+ * 管理員全部；一般使用者限保管人／使用人為本人，或同組代理開啟時為同組成員。
+ * @param {function(): boolean} isGroupProxyOn 對應的同組代理開關（轉移：isGroupProxyTransferEnabled；報廢：isGroupProxyScrapEnabled）
+ */
+function buildPrintConfirmScope_(isGroupProxyOn) {
+  const email = String(Session.getActiveUser().getEmail() || '').toLowerCase().trim();
+  const isAdmin = checkAdminPermissions();
+  const groupProxyEnabled = !isAdmin && isGroupProxyOn();
+  const groupEmailSet = groupProxyEnabled
+    ? new Set(getGroupMemberEmails(email).map(e => String(e).toLowerCase().trim()))
+    : null;
+  return {
+    email: email,
+    isAdmin: isAdmin,
+    allows: asset => isAdmin || isUserAllowedToAccessDocument(email, [asset.leaderEmail, asset.userEmail], groupProxyEnabled, groupEmailSet)
+  };
+}
+
+/**
+ * 各財產最新一筆「已完成」轉移紀錄的新保管人／使用人 Email（工作表較下方者為新），
+ * 供 processUploadConfirmation 與待列印清單、createTransferDoc 使用相同的權限依據。
+ * @return {Map<string, string[]>}
+ */
+function buildLatestCompletedTransferEmails_() {
+  const map = new Map();
+  const sheet = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(APPLICATION_LOG_SHEET_NAME);
+  if (!sheet || sheet.getLastRow() <= 1) return map;
+  sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues().forEach(row => {
+    if (String(row[AL_STATUS_COLUMN_INDEX - 1] || '').trim() !== '已完成') return;
+    const id = String(row[AL_ASSET_ID_COLUMN_INDEX - 1] || '').trim();
+    if (id) map.set(id, [row[AL_NEW_LEADER_EMAIL_COLUMN_INDEX - 1], row[AL_NEW_USER_EMAIL_COLUMN_INDEX - 1]]);
+  });
+  return map;
+}
+
+function formatDeniedNote_(count) {
+  return count > 0 ? `（${count} 筆因權限不足已略過）` : '';
+}
+
+/**
  * [供 update.html 呼叫] 處理資產管理員提交的更新狀態
  * @param {Array} assetIds - 被勾選的財產編號陣列
  * @returns {string} 執行結果訊息
@@ -3474,8 +3531,26 @@ function processUploadConfirmation(assetIds) {
   try {
     const now = new Date();
     let updatedCount = 0;
+    let deniedCount = 0;
+    // 🛡️ 權限：管理員全部；一般使用者限本人保管／使用或同組代理轉移範圍（同 getTransferDocHistory）
+    const scope = buildPrintConfirmScope_(isGroupProxyTransferEnabled);
+    const assetMap = scope.isAdmin ? null : new Map(getAllAssets().map(a => [String(a.assetId).trim(), a]));
+    const latestDone = scope.isAdmin ? null : buildLatestCompletedTransferEmails_();
 
     assetIds.forEach(id => {
+      if (!scope.isAdmin) {
+        const key = String(id).trim();
+        const asset = assetMap.get(key);
+        // 總表目前保管人／使用人，或最新已完成紀錄的新保管人／使用人（同待列印清單與 createTransferDoc）在範圍內即可
+        const logEmails = latestDone.get(key);
+        const allowed = asset && (scope.allows(asset) ||
+          (logEmails && scope.allows({ leaderEmail: logEmails[0], userEmail: logEmails[1] })));
+        if (!allowed) {
+          if (asset) deniedCount++;
+          Logger.log(`[Security Block] ${scope.email} 無權更新上傳狀態 ${id}`);
+          return;
+        }
+      }
       const location = findAssetLocation(id);
       if (location) {
         // 根據工作表名稱，選擇對應的欄位索引
@@ -3487,9 +3562,9 @@ function processUploadConfirmation(assetIds) {
     });
 
     if (updatedCount > 0) {
-      return `成功更新 ${updatedCount} 筆財產狀態！`;
+      return `成功更新 ${updatedCount} 筆財產狀態！` + formatDeniedNote_(deniedCount);
     } else {
-      return "找不到對應的財產項目，可能資料已被變更。";
+      return "找不到對應的財產項目，可能資料已被變更。" + formatDeniedNote_(deniedCount);
     }
   } catch (e) {
     Logger.log("上傳狀態更新失敗: " + e.message);
@@ -4809,8 +4884,9 @@ function processBatchScrapping(formData) {
       }
     }
 
-    // 列印由承辦窗口／管理員負責：非管理員改提示由承辦窗口統一列印
-    const printNote = isAdmin ? '請列印報廢申請單。' : '報廢申請單將由資料更新承辦窗口統一列印。';
+    // 列印由承辦窗口／管理員負責：非管理員改提示由承辦窗口統一列印；「待列印卡片可見」開啟時改回請列印
+    const canPrintSelf = isAdmin || isPrintTodoUserVisible_();
+    const printNote = canPrintSelf ? '請列印報廢申請單。' : '報廢申請單將由資料更新承辦窗口統一列印。';
     let resultMessage = `成功為 ${successCount} 筆財產提交報廢申請，${printNote}` + formatRoutedNote_(proxyNotifySummary);
     if (unauthorizedAssets.length > 0) {
       resultMessage += `（注意：${unauthorizedAssets.length} 筆財產因權限不足已跳過）`;
@@ -4843,13 +4919,21 @@ function processScrapConfirmation(assetIds) {
     const approverEmail = Session.getActiveUser().getEmail();
 
     const allAssets = getAllAssets();
-    const assetMap = new Map(allAssets.map(asset => [asset.assetId, asset]));
+    const assetMap = new Map(allAssets.map(asset => [String(asset.assetId).trim(), asset]));
+    // 🛡️ 權限：管理員全部；一般使用者限本人保管／使用或同組代理報廢範圍（同 createScrapDoc）
+    const scope = buildPrintConfirmScope_(isGroupProxyScrapEnabled);
 
     const now = new Date();
     let successCount = 0;
+    let deniedCount = 0;
 
     assetIds.forEach(assetId => {
-      const asset = assetMap.get(assetId);
+      const asset = assetMap.get(String(assetId).trim());
+      if (asset && !scope.allows(asset)) {
+        deniedCount++;
+        Logger.log(`[Security Block] ${scope.email} 無權確認報廢 ${assetId}（保管人 ${asset.leaderEmail}）`);
+        return;
+      }
       if (asset && asset.assetStatus === '報廢中') {
         const location = findAssetLocation(assetId);
         if (location) {
@@ -4870,7 +4954,7 @@ function processScrapConfirmation(assetIds) {
       }
     });
 
-    return `成功確認 ${successCount} 筆財產的報廢作業！`;
+    return `成功確認 ${successCount} 筆財產的報廢作業！` + formatDeniedNote_(deniedCount);
 
   } catch (e) {
     Logger.log("批次報廢確認失敗: " + e.message);
@@ -5599,6 +5683,7 @@ function getSystemSettings() {
     groupProxyEnabled: groupSettings.transferLend, // 向下相容
     inventoryFeatureEnabled: props.getProperty('INVENTORY_FEATURE_ENABLED') !== 'false',
     fabMenuEnabled: props.getProperty('FAB_MENU_ENABLED') !== 'false',
+    printTodoUserVisible: isPrintTodoUserVisible_(),
     locationErrorMode: getLocationErrorMode_(), // ✨ 位置有誤執行模式
     // ✨ 實驗組公用財產設定
     labCommonCustodianEmail: props.getProperty('LAB_COMMON_CUSTODIAN_EMAIL') || '',
@@ -5668,6 +5753,9 @@ function saveSystemSettings(settings) {
   }
   if (s.inventoryFeatureEnabled !== undefined) {
     props.setProperty('INVENTORY_FEATURE_ENABLED', String(!!s.inventoryFeatureEnabled));
+  }
+  if (s.printTodoUserVisible !== undefined) {
+    props.setProperty('PRINT_TODO_USER_VISIBLE', String(!!s.printTodoUserVisible));
   }
   if (s.fabMenuEnabled !== undefined) {
     props.setProperty('FAB_MENU_ENABLED', String(!!s.fabMenuEnabled));
@@ -7805,6 +7893,8 @@ function getScrapDocHistory(assetCategory) {
  * 用於 "查看資料夾檔案" 功能 (直接讀取 Drive)
  */
 function getScrapDriveFiles() {
+  // 資料夾含所有人的報廢文件，僅管理員可列出（2026-11-27 待列印卡片可對一般使用者開放後補上）
+  if (!checkAdminPermissions()) throw new Error('權限不足：僅管理員可檢視已生成的報廢文件。');
   if (!SCRAP_OUTPUT_FOLDER_ID) throw new Error("尚未設定 SCRAP_OUTPUT_FOLDER_ID");
 
   try {
