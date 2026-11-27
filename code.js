@@ -3768,6 +3768,10 @@ function getLendingData() {
  * [供 lending.html 呼叫] 處理批次的財產出借申請
  */
 function processBatchLending(formData) {
+  // returnDetail：進階批次清單需逐筆分類結果（spec 2026-11-27-transfer-print-lock）
+  const returnDetail = !!(formData && formData.returnDetail);
+  const createdIds = [];
+  const skippedPrintLockedIds = []; // 轉移申請單尚未列印而略過
   try {
     const { assetIds, borrowerName, returnDate, reason, lendingLocation, borrowerType, contactPhone } = formData;
     const normalizedBorrowerType = borrowerType === 'external' ? 'external' : 'internal';
@@ -3798,6 +3802,7 @@ function processBatchLending(formData) {
 
     const now = new Date();
     let successCount = 0;
+    const printLockEnabled = isTransferPrintLockEnabled_();
 
     const groupSettings = getGroupCollaborationSettings_();
     const groupEmailSet = groupSettings.transferLend
@@ -3821,6 +3826,11 @@ function processBatchLending(formData) {
             return; // 跳過此資產
           }
         }
+        // 轉移申請單尚未列印：略過（管理員不例外）
+        if (printLockEnabled && isAssetPrintPending_(asset)) {
+          skippedPrintLockedIds.push(assetId);
+          return;
+        }
       }
 
       if (asset && asset.assetStatus === '在庫') {
@@ -3838,11 +3848,18 @@ function processBatchLending(formData) {
             normalizedBorrowerType, trimmedContactPhone, "", "" // K~N 欄
           ]);
           successCount++;
+          createdIds.push(assetId);
         } else {
           Logger.log(`processBatchLending: 找不到資產 ${assetId}，跳過。`);
         }
       }
     });
+
+    // 全部未處理且有被鎖者：優先提示先列印轉移申請單
+    if (successCount === 0 && skippedPrintLockedIds.length > 0) {
+      const canPrintSelf = isAdmin || isPrintTodoUserVisible_();
+      throw new Error(printLockMessage_(canPrintSelf) + formatPrintLockSkipNote_(skippedPrintLockedIds));
+    }
 
     // 🛡️ 安全性修復：如果有無權限的資產，處理錯誤
     if (unauthorizedAssets.length > 0) {
@@ -3862,15 +3879,21 @@ function processBatchLending(formData) {
       throw new Error("處理失敗，勾選的財產可能已被他人借出或狀態已變更。");
     }
 
-    let resultMessage = `成功為 ${successCount} 筆財產辦理出借！`;
+    let resultMessage = `成功為 ${successCount} 筆財產辦理出借！` + formatPrintLockSkipNote_(skippedPrintLockedIds);
     if (unauthorizedAssets.length > 0) {
       resultMessage += `（注意：${unauthorizedAssets.length} 筆財產因權限不足已跳過）`;
     }
 
+    if (returnDetail) {
+      return { ok: true, message: resultMessage, createdIds: createdIds, skippedNoChangeIds: [], skippedPrintLockedIds: skippedPrintLockedIds };
+    }
     return resultMessage;
 
   } catch (e) {
     Logger.log("批次出借失敗: " + e.message);
+    if (returnDetail) {
+      return { ok: false, message: "申請出借失敗：" + e.message, createdIds: createdIds, skippedNoChangeIds: [], skippedPrintLockedIds: skippedPrintLockedIds };
+    }
     return "申請出借失敗：" + e.message;
   }
 }
@@ -4681,6 +4704,10 @@ function getScrappableAssets() {
  * [供 scrap.html 呼叫] 處理批次的財產報廢申請 (改為"報廢中"狀態)
  */
 function processBatchScrapping(formData) {
+  // returnDetail：進階批次清單需逐筆分類結果（spec 2026-11-27-transfer-print-lock）
+  const returnDetail = !!(formData && formData.returnDetail);
+  const createdIds = [];
+  const skippedPrintLockedIds = []; // 轉移申請單尚未列印而略過
   try {
     const { assetIds, reason, remarks } = formData;
     if (!assetIds || assetIds.length === 0 || !reason) {
@@ -4692,6 +4719,9 @@ function processBatchScrapping(formData) {
     const currentUserEmailLower = currentUserEmail.toLowerCase().trim();
     const isAdmin = checkAdminPermissions();
     const unauthorizedAssets = []; // 🛡️ 收集無權限的資產
+    // 列印由承辦窗口／管理員負責：非管理員改提示由承辦窗口統一列印；「待列印卡片可見」開啟時改回請列印
+    const canPrintSelf = isAdmin || isPrintTodoUserVisible_();
+    const printLockEnabled = isTransferPrintLockEnabled_();
 
     // ✨ 取得同組協同設定與同組成員
     const groupSettings = getGroupCollaborationSettings_();
@@ -4742,6 +4772,12 @@ function processBatchScrapping(formData) {
         unauthorizedAssets.push(assetId);
         Logger.log(`🛡️ 權限拒絕：${currentUserEmail} 無權報廢資產 ${assetId}`);
         return; // 跳過此資產
+      }
+
+      // 轉移申請單尚未列印：略過（管理員不例外）
+      if (printLockEnabled && isAssetPrintPending_(asset)) {
+        skippedPrintLockedIds.push(assetId);
+        return;
       }
 
       if (asset.assetStatus !== '已報廢' && asset.assetStatus !== '報廢中') {
@@ -4809,11 +4845,17 @@ function processBatchScrapping(formData) {
           ]);
 
           successCount++;
+          createdIds.push(assetId);
         } else {
           Logger.log(`processBatchScrapping: 找不到資產 ${assetId}，跳過。`);
         }
       }
     });
+
+    // 全部未處理且有被鎖者：優先提示先列印轉移申請單
+    if (successCount === 0 && skippedPrintLockedIds.length > 0) {
+      throw new Error(printLockMessage_(canPrintSelf) + formatPrintLockSkipNote_(skippedPrintLockedIds));
+    }
 
     // 🛡️ 安全性修復：如果有無權限的資產，處理錯誤
     if (unauthorizedAssets.length > 0) {
@@ -4902,18 +4944,23 @@ function processBatchScrapping(formData) {
       }
     }
 
-    // 列印由承辦窗口／管理員負責：非管理員改提示由承辦窗口統一列印；「待列印卡片可見」開啟時改回請列印
-    const canPrintSelf = isAdmin || isPrintTodoUserVisible_();
     const printNote = canPrintSelf ? '請列印報廢申請單。' : '報廢申請單將由資料更新承辦窗口統一列印。';
-    let resultMessage = `成功為 ${successCount} 筆財產提交報廢申請，${printNote}` + formatRoutedNote_(proxyNotifySummary);
+    let resultMessage = `成功為 ${successCount} 筆財產提交報廢申請，${printNote}` + formatRoutedNote_(proxyNotifySummary)
+      + formatPrintLockSkipNote_(skippedPrintLockedIds);
     if (unauthorizedAssets.length > 0) {
       resultMessage += `（注意：${unauthorizedAssets.length} 筆財產因權限不足已跳過）`;
     }
 
+    if (returnDetail) {
+      return { ok: true, message: resultMessage, createdIds: createdIds, skippedNoChangeIds: [], skippedPrintLockedIds: skippedPrintLockedIds };
+    }
     return resultMessage;
 
   } catch (e) {
     Logger.log("批次報廢申請失敗: " + e.message);
+    if (returnDetail) {
+      return { ok: false, message: "申請報廢失敗：" + e.message, createdIds: createdIds, skippedNoChangeIds: [], skippedPrintLockedIds: skippedPrintLockedIds };
+    }
     return "申請報廢失敗：" + e.message;
   }
 }
