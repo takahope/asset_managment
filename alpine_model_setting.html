@@ -28,6 +28,7 @@ document.addEventListener('alpine:init', function () {
             groupProxyScrapEnabled: false,
             inventoryFeatureEnabled: true, fabMenuEnabled: true,
             printTodoUserVisible: false,
+            transferPrintLockEnabled: false,
             locationErrorMode: 'immediate',
             labCommonCustodianEmail: '',
             labCommonAutoApprove: false,
@@ -177,6 +178,7 @@ document.addEventListener('alpine:init', function () {
                         }
                         self.inventoryFeatureEnabled = settings.inventoryFeatureEnabled !== false;
                         self.printTodoUserVisible = !!settings.printTodoUserVisible;
+                        self.transferPrintLockEnabled = !!settings.transferPrintLockEnabled;
                         self.locationErrorMode = settings.locationErrorMode === 'queue' ? 'queue' : 'immediate';
                         self.labCommonCustodianEmail = settings.labCommonCustodianEmail || '';
                         self.labCommonAutoApprove = !!settings.labCommonAutoApprove;
@@ -249,6 +251,7 @@ document.addEventListener('alpine:init', function () {
                                 self.isSubmitting = false;
                                 self.$store.app.applyInventoryFeatureState(self.inventoryFeatureEnabled);
                                 self.$store.app.applyPrintTodoUserVisible(self.printTodoUserVisible);
+                                self.$store.app.applyTransferPrintLockEnabled(self.transferPrintLockEnabled);
                                 self.$store.app.userEmailNotifyEnabled = self.userEmailNotifyEnabled;
                                 self.$store.app.locationErrorMode = self.locationErrorMode;
                                 self.close();
@@ -268,6 +271,7 @@ document.addEventListener('alpine:init', function () {
                                 groupProxyScrapEnabled: self.groupProxyScrapEnabled,
                                 inventoryFeatureEnabled: self.inventoryFeatureEnabled,
                                 printTodoUserVisible: self.printTodoUserVisible,
+                                transferPrintLockEnabled: self.transferPrintLockEnabled,
                                 locationErrorMode: self.locationErrorMode,
                                 fabMenuEnabled: self.fabMenuEnabled,
                                 labCommonCustodianEmail: self.labCommonCustodianEmail,
@@ -411,6 +415,20 @@ document.addEventListener('alpine:init', function () {
                                             :class="printTodoUserVisible ? 'bg-blue-500' : 'bg-slate-300'" aria-label="切換待列印卡片可見">
                                         <span class="inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform"
                                               :class="printTodoUserVisible ? 'translate-x-6' : 'translate-x-1'"></span>
+                                    </button>
+                                </div>
+
+                                <!-- 轉移單未列印時鎖定轉移／出借／報廢（spec 2026-11-27-transfer-print-lock） -->
+                                <div class="flex items-center justify-between p-3 bg-slate-50 rounded-lg border border-slate-200 hover:border-slate-300 transition-colors">
+                                    <div>
+                                        <span class="text-sm font-medium text-slate-700 block">轉移單未列印時鎖定轉移／出借／報廢</span>
+                                        <span class="text-xs text-slate-500 block mt-0.5">開啟後，待列印轉移申請單上的財產須列印並更新狀態後，才能再轉移、出借或報廢。</span>
+                                    </div>
+                                    <button type="button" role="switch" :aria-checked="!!transferPrintLockEnabled" @click="transferPrintLockEnabled = !transferPrintLockEnabled"
+                                            class="relative inline-flex h-6 w-11 items-center rounded-full transition-colors"
+                                            :class="transferPrintLockEnabled ? 'bg-blue-500' : 'bg-slate-300'" aria-label="切換轉移單未列印鎖定">
+                                        <span class="inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform"
+                                              :class="transferPrintLockEnabled ? 'translate-x-6' : 'translate-x-1'"></span>
                                     </button>
                                 </div>
 
