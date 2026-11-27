@@ -95,7 +95,10 @@ function buildPrintLockMismatch_(assets, logRows, cols) {
     const assetId = printLockText_(asset.assetId);
     if (!assetId) return;
     const locked = isAssetPrintPending_(asset);
-    const listed = completedIds.has(assetId) && printLockText_(asset.isUploaded) !== 'V';
+    // 待列印清單只有「財產」「非消耗品」兩個分頁（getTransferDataForPrint 依類別篩選），其他類別列不出來
+    const category = printLockText_(asset.assetCategory);
+    const listed = completedIds.has(assetId) && printLockText_(asset.isUploaded) !== 'V' &&
+      (category === '財產' || category === '非消耗品');
     if (locked && !listed) lockedNotListed.push(toOutput(asset, assetId));
     else if (listed && !locked) listedNotLocked.push(toOutput(asset, assetId));
   });

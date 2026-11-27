@@ -73,6 +73,11 @@ ok('L11 輸出可序列化（transferTime 為字串）',
   mismatch.lockedNotListed.every(a => typeof a.transferTime === 'string') &&
   mismatch.listedNotLocked.every(a => typeof a.transferTime === 'string') &&
   mismatch.lockedNotListed[0].transferTime === t.toISOString());
+// 待列印清單只有「財產」「非消耗品」分頁：類別空白或其他值、有已完成紀錄且被鎖 → 列為被鎖但不在清單
+const odd = pure.buildPrintLockMismatch_(
+  [Object.assign(asset('B1', t, ''), { assetCategory: '' }), Object.assign(asset('B2', t, ''), { assetCategory: ' 非消耗品 ' })],
+  [['B1', '已完成', t], ['B2', '已完成', t]], cols);
+check('L12 類別不是財產／非消耗品 → 被鎖但不在清單；類別前後空白仍算', [odd.lockedNotListed.map(a => a.assetId), odd.listedNotLocked.length], [['B1'], 0]);
 
 // ---------- 前端（Task 5）----------
 const store = read('alpine_store.html');
