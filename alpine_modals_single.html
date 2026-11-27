@@ -10,7 +10,7 @@ document.addEventListener('alpine:init', function () {
     /* ===== QuickTransferModal(舊頁 9402-9780) ===== */
     Alpine.data('quickTransferModal', function () {
         return {
-            transferMode: 'normal', // 'normal' | 'station' | 'info' | 'intake' | 'info_out' | 'lab'
+            transferMode: '', // 不預選；'normal' | 'station' | 'info' | 'intake' | 'info_out' | 'lab'
             labType: 'personal',
             labTargetEmail: '',
             changeLocation: false,
@@ -23,6 +23,18 @@ document.addEventListener('alpine:init', function () {
             custodianEmail: '',
             stationLocation: '',
             isSubmitting: false,
+            // 切換轉移模式時清空所有模式的欄位，避免帶著看不見的設定送出（spec 2026-11-27）
+            init: function () {
+                var self = this;
+                this.$watch('transferMode', function () { self.resetModeFields(); });
+            },
+            resetModeFields: function () {
+                this.changeLocation = false; this.changeKeeper = false; this.changeUser = false;
+                this.newLocation = ''; this.newKeeperEmail = ''; this.newUserEmail = '';
+                this.infoOutTargetEmail = '';
+                this.labType = 'personal'; this.labTargetEmail = '';
+                this.custodianEmail = ''; this.stationLocation = '';
+            },
 
             get asset() { return this.$store.app.selectedAsset; },
             get options() { return this.$store.app.transferOptions; },
@@ -119,7 +131,7 @@ document.addEventListener('alpine:init', function () {
                 var options = this.options || {};
                 if (this.transferMode === 'station') {
                     var custodianName = (options.custodians && options.custodians[this.custodianEmail]) || this.custodianEmail || '-';
-                    return '中心轉駐站｜駐管:' + custodianName + '｜地點:' + (this.stationLocation || '-');
+                    return '中心／駐站轉駐站｜駐管:' + custodianName + '｜地點:' + (this.stationLocation || '-');
                 }
                 if (this.transferMode === 'info') return '駐站回送中心資訊組';
                 if (this.transferMode === 'intake') return '駐站回送中心收案組';
@@ -156,6 +168,7 @@ document.addEventListener('alpine:init', function () {
                 var asset = this.asset;
                 var options = this.options;
                 // 驗證(Guard Clauses,同舊頁 9444-9472)
+                if (!this.transferMode) { alert('請選擇轉移模式'); return; }
                 if (this.transferMode === 'normal') {
                     if (!this.changeLocation && !this.changeKeeper && !this.changeUser) {
                         alert('請至少選擇一項變更（地點、保管人或使用人）');
@@ -505,10 +518,6 @@ document.addEventListener('alpine:init', function () {
                     <label class="block text-sm font-medium text-slate-700 mb-2">轉移模式</label>
                     <div class="space-y-2">
                         <label class="flex items-center">
-                            <input type="radio" name="transferMode" value="normal" x-model="transferMode" class="mr-2">
-                            <span>一般轉移</span>
-                        </label>
-                        <label class="flex items-center">
                             <input type="radio" name="transferMode" value="info_out" x-model="transferMode" class="mr-2">
                             <span>資訊組轉出</span>
                         </label>
@@ -519,7 +528,7 @@ document.addEventListener('alpine:init', function () {
                         <template x-if="hasCustodians">
                             <label class="flex items-center">
                                 <input type="radio" name="transferMode" value="station" x-model="transferMode" class="mr-2">
-                                <span>中心轉給駐站</span>
+                                <span>中心轉給駐站、駐站轉給駐站</span>
                             </label>
                         </template>
                         <template x-if="options.infoCustodian">
@@ -534,7 +543,13 @@ document.addEventListener('alpine:init', function () {
                                 </label>
                             </div>
                         </template>
+                        <label class="flex items-center">
+                            <input type="radio" name="transferMode" value="normal" x-model="transferMode" class="mr-2">
+                            <span>一般轉移</span>
+                            <span class="ml-2 text-xs text-slate-400">（自選變更地點／保管人／使用人，較少使用）</span>
+                        </label>
                     </div>
+                    <p x-show="!transferMode" class="mt-3 text-sm text-slate-400 transfer-mode-hint">請先選擇轉移模式</p>
                 </div>
                 <template x-if="transferMode === 'normal'">
                     <div class="space-y-4">
