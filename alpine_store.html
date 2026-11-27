@@ -178,6 +178,35 @@
             .getUserStatePageUrls();
     } catch (e) { /* ignore */ }
 
+    // <cart-submit-result>（進階批次清單送出結果分類，spec 2026-11-27；scripts/test_transfer_no_change.mjs 擷取此段測試）
+    // 轉移 API 帶 returnDetail 時回傳 { ok, message, createdIds, skippedNoChangeIds }：
+    //   已寫入紀錄 → 成功；無實際變更 → 略過（移出清單）；其餘（權限不足、非在庫、查無、整批失敗）→ 失敗（留在清單）
+    // 舊格式字串以「申請失敗」開頭 → 整組失敗；其他回傳（出借、報廢等）→ 整組成功（維持原行為）
+    function classifyTransferSubmitResult(result, assetIds) {
+        var ids = assetIds || [];
+        if (result && typeof result === 'object' && Array.isArray(result.createdIds)) {
+            var created = {}, skipped = {};
+            result.createdIds.forEach(function (id) { created[id] = true; });
+            (result.skippedNoChangeIds || []).forEach(function (id) { skipped[id] = true; });
+            return {
+                successIds: ids.filter(function (id) { return created[id]; }),
+                skippedIds: ids.filter(function (id) { return !created[id] && skipped[id]; }),
+                failedIds: ids.filter(function (id) { return !created[id] && !skipped[id]; }),
+                failureMessage: result.ok === false ? String(result.message || '') : ''
+            };
+        }
+        if (typeof result === 'string' && result.indexOf('申請失敗') === 0) {
+            return { successIds: [], skippedIds: [], failedIds: ids.slice(), failureMessage: result };
+        }
+        return { successIds: ids.slice(), skippedIds: [], failedIds: [], failureMessage: '' };
+    }
+    function formatSkippedNoChange(ids) {
+        var list = ids || [];
+        var shown = list.slice(0, 20).join('、') + (list.length > 20 ? ' 等' : '');
+        return '無實際變更已略過 ' + list.length + ' 筆（' + shown + '）';
+    }
+    // </cart-submit-result>
+
     /* ============ E. 共用命名空間(供 alpine_views 等 partial 取用) ============ */
     window.AppShared = {
         ACTION_LABELS: ACTION_LABELS,
@@ -201,7 +230,9 @@
         getAssetAliasValue: getAssetAliasValue,
         getAssetAliasDisplay: getAssetAliasDisplay,
         ensureArray: ensureArray,
-        filterSelectOptions: filterSelectOptions
+        filterSelectOptions: filterSelectOptions,
+        classifyTransferSubmitResult: classifyTransferSubmitResult,
+        formatSkippedNoChange: formatSkippedNoChange
     };
 
     /* ============ E2. 可搜尋單選下拉(轉移彈窗用;外觀比照主頁篩選區下拉) ============ */
@@ -2778,7 +2809,7 @@
                 this.toastProgress('正在送出進階清單...');
                 var allAssetIds = items.map(function(i) { return i.assetId; });
                 this.addProcessingAssets(allAssetIds);
-                var successIds = [], failedIds = [], invalidIds = [];
+                var successIds = [], failedIds = [], invalidIds = [], skippedIds = [];
                 var groupByPayload = function (actionItems) {
                     var groups = new Map();
                     actionItems.forEach(function (item) {
@@ -2796,8 +2827,19 @@
                     return groups.reduce(function (chain, group) {
                         return chain.then(function () {
                             var formData = Object.assign({}, group.payload, { assetIds: group.assetIds });
+                            var isTransfer = methodName === 'processBatchTransferApplication';
+                            if (isTransfer) formData.returnDetail = true;
                             return self.runScriptPromise(methodName, formData)
-                                .then(function () { successIds.push.apply(successIds, group.assetIds); })
+                                .then(function (result) {
+                                    // 只有轉移依回傳分類；出借、報廢維持「有回應即成功」
+                                    var outcome = isTransfer
+                                        ? AppShared.classifyTransferSubmitResult(result, group.assetIds)
+                                        : { successIds: group.assetIds, skippedIds: [], failedIds: [], failureMessage: '' };
+                                    if (outcome.failureMessage) console.warn(methodName + ' 送出失敗：', outcome.failureMessage);
+                                    successIds.push.apply(successIds, outcome.successIds);
+                                    skippedIds.push.apply(skippedIds, outcome.skippedIds);
+                                    failedIds.push.apply(failedIds, outcome.failedIds);
+                                })
                                 .catch(function (error) { console.warn(methodName + ' 送出失敗：', error); failedIds.push.apply(failedIds, group.assetIds); });
                         });
                     }, Promise.resolve());
@@ -2843,14 +2885,18 @@
                         if (typeof window.BatchList_finishProgress === 'function') {
                             window.BatchList_finishProgress();
                         }
-                        if (successIds.length > 0) window.AssetCartStore.removeItemsByIds(successIds);
+                        // 無實際變更而略過者重送也一樣會略過，一併移出清單
+                        var removeIds = successIds.concat(skippedIds);
+                        if (removeIds.length > 0) window.AssetCartStore.removeItemsByIds(removeIds);
                         if (successIds.length > 0) self.loadData();
                         var messageParts = [];
                         if (successIds.length > 0) messageParts.push('成功 ' + successIds.length + ' 筆');
                         if (failedIds.length > 0) messageParts.push('失敗 ' + failedIds.length + ' 筆');
                         if (invalidIds.length > 0) messageParts.push('缺少設定 ' + invalidIds.length + ' 筆');
+                        if (skippedIds.length > 0) messageParts.push(AppShared.formatSkippedNoChange(skippedIds));
                         var message = messageParts.length > 0 ? ('送出完成：' + messageParts.join('，')) : '送出完成';
-                        self.toastOrAlert((failedIds.length > 0 || invalidIds.length > 0) ? '⚠️ ' + message : '✅ ' + message, (failedIds.length > 0 || invalidIds.length > 0) ? 'warning' : 'success');
+                        var needsAttention = failedIds.length > 0 || invalidIds.length > 0 || skippedIds.length > 0;
+                        self.toastOrAlert(needsAttention ? '⚠️ ' + message : '✅ ' + message, needsAttention ? 'warning' : 'success');
                         self.removeProcessingAssets(allAssetIds);
                         refs.advancedSubmit = false;
                     });

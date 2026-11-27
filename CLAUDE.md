@@ -121,6 +121,13 @@ return {
   4. 「中心轉給駐站」選項文字改為「中心轉給駐站、駐站轉給駐站」，確認摘要改為「中心／駐站轉駐站｜…」；內部代碼 `station`、紀錄轉移類型「駐站轉移」與後端不動（後端本就不限制來源，駐站轉駐站已可用；同一駐管的兩站間轉移依既有規則為純地點轉移、直接完成）。
 - 驗證：`node scripts/test_transfer_mode_options.mjs`（26 項：執行兩元件實際程式碼，預設不選、未選送出提示、切換清空、摘要、無 Object.prototype 撞名、markup 順序／文字）；`node scripts/test_transfer_mode_options_browser.mjs`（無頭 Chrome 真實 Alpine 20 項：兩彈窗的選項順序、文字、灰色說明與提示、未選送出、只有一般轉移顯示勾選、切換後勾選已清空、無 Alpine 警告）。檔案：`alpine_modals_single.html`、`alpine_modals_batch.html`、`scripts/test_transfer_mode_options*.mjs`。
 
+### 2026-11-27 轉移申請：所有模式略過「無實際變更」的財產；進階批次清單正確區分成功／略過／失敗
+- 症狀：歷程中出現保管人、使用人、地點前後完全相同的「駐站回送收案組」紀錄。收案組模式自動帶入設定的收案保管人與收案地點，財產已在收案組時再送一次就寫出空轉紀錄（無需接收 → 直接已完成、清空已上傳欄 → 進入待列印清單）。
+- 根因：`processBatchTransferApplication` 只有一般轉移在「無變更」時略過；駐站／資訊組回送／收案組回送／資訊組轉出／實驗組轉移直接固定類型不比對。另比對 Email 未轉小寫去空白、物品總表（無使用人欄）在固定模式恆判使用人變更。
+- 規則（`transfer_no_change.js` 的 `detectTransferChanges_`，所有模式共用）：Email 不分大小寫、去空白，地點與姓名去空白；物品總表使用人一律不算變更。三項皆無變更 → 不寫紀錄、不動總表，結果訊息附「（無實際變更，已略過 N 筆：編號…）」（最多列 20 筆）；整批皆無變更 → 「申請失敗：所有勾選的財產都沒有實際變更…」。例外：實驗組共同財產開啟自動接收且 AE 不是實驗組時仍處理（補 AE）。既有空轉紀錄不清理。
+- 進階批次清單（`alpine_store.html` 的 `submitAdvancedCart`，轉移類）：送出帶 `returnDetail: true`，後端改回傳 `{ ok, message, createdIds, skippedNoChangeIds }`（單筆／批次彈窗不帶，仍回傳字串）；`classifyTransferSubmitResult`（`<cart-submit-result>` 區段）分成 成功（紀錄已寫入）／略過（移出清單，提示「無實際變更已略過 N 筆（編號）」，toast 改警告色）／失敗（權限不足、非在庫、查無、整批失敗，留在清單）。連帶修正：後端以「申請失敗：」字串回傳時清單原本算成功並移除，現改算失敗。出借、報廢分組維持「有回應即成功」（未查證其失敗回傳格式）。
+- 驗證：`node scripts/test_transfer_no_change.mjs`（30 項：純函式、以 stub 執行實際 `processBatchTransferApplication` 的收案組／駐站／一般／物品／實驗組 AE／returnDetail 情境、清單結果分類、繫結；對改版前 code.js 執行會失敗）。檔案：`transfer_no_change.js`、`code.js`、`alpine_store.html`、`scripts/test_transfer_no_change.mjs`。
+
 ### 2026-11-27 財產轉移歷程分頁：狀態改以「最新一筆」判定並顯示各狀態筆數
 - 需求：原本狀態是財產層級優先序（待接收 > 待列印／已列印依總表已上傳欄 > 無有效轉移），看不出列印過幾筆、最新一筆是否被退回。
 - 規則（只改前端 `TransferTimelineLogic`，後端不動）：

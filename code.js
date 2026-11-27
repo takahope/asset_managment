@@ -1783,6 +1783,10 @@ function getTransferData(forceUserScope) {
  * 使用批次讀取 + 分欄批次寫入，在保護公式的同時實現高效能。
  */
 function processBatchTransferApplication(formData) {
+  // 進階批次清單傳 returnDetail:true 時回傳物件（含已處理／已略過編號），單筆與批次彈窗維持回傳字串
+  const returnDetail = !!(formData && formData.returnDetail);
+  const createdIds = [];
+  const skippedNoChangeIds = []; // 保管人、使用人、地點皆與目前相同而略過（所有模式）
   try {
     const {
       assetIds,
@@ -2013,11 +2017,26 @@ function processBatchTransferApplication(formData) {
           const finalNewUserEmail = actualNewUserEmail || asset.userEmail || '';
           const actualNewUserName = finalNewUserName || asset.userName || '';
 
-          // ✨ 使用 actualXXX 變量判斷是否有變更
-          const isKeeperChange = actualNewKeeperEmail && asset.leaderEmail !== actualNewKeeperEmail;
-          // ✨ 修改：使用 finalNewLocation 判斷地點變更（因為資訊組模式可能會根據是否為電腦使用不同地點）
-          const isLocationChange = finalNewLocation && asset.location !== finalNewLocation;
-          const isUserChange = (actualNewUserEmail && oldUserEmail !== actualNewUserEmail) || (newUserName && oldUserName !== newUserName);
+          // 判斷是否有變更（Email 不分大小寫、去空白；物品總表無使用人欄；transfer_no_change.js）
+          // finalNewLocation：資訊組模式可能依是否為電腦使用不同地點
+          const changes = detectTransferChanges_(asset, {
+            keeperEmail: actualNewKeeperEmail,
+            userEmail: actualNewUserEmail,
+            userName: newUserName,
+            location: finalNewLocation,
+            hasUserColumn: location.sheetName === PROPERTY_MASTER_SHEET_NAME
+          });
+          const isKeeperChange = changes.keeper;
+          const isLocationChange = changes.location;
+          const isUserChange = changes.user;
+          // 實驗組共同財產自動接收會一併寫入 AE＝實驗組，AE 不同時仍視為有變更
+          const isLabAeChange = actualTransferType === '轉移實驗組(共同)' && isLabCommonAutoApproveConfig &&
+            String(asset.defaultGroup || '').trim() !== '實驗組';
+          if (!changes.any && !isLabAeChange) {
+            // 所有模式：保管人、使用人、地點皆與目前相同 → 略過，不寫紀錄也不動總表
+            skippedNoChangeIds.push(assetId);
+            return;
+          }
 
           // ✨ 判斷是否為代理轉移（保管人 ≠ 當前使用者）
           const assetLeaderEmail = String(asset.leaderEmail || '').toLowerCase().trim();
@@ -2077,12 +2096,8 @@ function processBatchTransferApplication(formData) {
             if (isUserChange) parts.push('使用人');
             if (isLocationChange) parts.push('地點');
 
-            if (parts.length > 0) {
-              transferType = parts.join('+');
-            } else {
-              // 沒有實際變更，跳過此資產
-              return;
-            }
+            // 無變更者已於上方略過；僅 AE 變更不會走到此分支（實驗組類型已固定）
+            transferType = parts.join('+');
           }
 
           // ✨ 新增：代理轉移標記
@@ -2179,6 +2194,10 @@ function processBatchTransferApplication(formData) {
       }
     });
 
+    if (createdApplications.length === 0 && skippedNoChangeIds.length > 0 && skippedNoChangeIds.length === assetIds.length) {
+      throw new Error("所有勾選的財產都沒有實際變更（保管人、使用人、地點皆與目前相同），未送出申請。" +
+                      formatNoChangeSkipNote_(skippedNoChangeIds));
+    }
     if (createdApplications.length === 0) {
       throw new Error("處理失敗：所有勾選的財產都未進行任何變更。請確認：\n" +
                       "1. 資產狀態為「在庫」\n" +
@@ -2191,6 +2210,8 @@ function processBatchTransferApplication(formData) {
       appLogSheet.getRange(appLogSheet.getLastRow() + 1, 1, newLogsToAdd.length, newLogsToAdd[0].length)
                  .setValues(newLogsToAdd);
     }
+    // 紀錄已寫入才算已處理（之後通知階段拋錯，清單也不應重送）
+    createdApplications.forEach(app => createdIds.push(app.id));
 
     // ✨ 新增：檢查轉移的資產中是否有使用者與保管人不同的情況，需要發送額外通知
     const assetsWithDifferentUser = [];
@@ -2438,10 +2459,18 @@ function processBatchTransferApplication(formData) {
       }
     }
 
-    return resultMessage || `成功處理 ${createdApplications.length} 筆財產！`;
+    resultMessage = (resultMessage || `成功處理 ${createdApplications.length} 筆財產！`) + formatNoChangeSkipNote_(skippedNoChangeIds);
+    if (returnDetail) {
+      return { ok: true, message: resultMessage, createdIds: createdIds, skippedNoChangeIds: skippedNoChangeIds };
+    }
+    return resultMessage;
 
   } catch (e) {
     Logger.log("高效能批次申請失敗: " + e.message + " at " + e.stack);
+    if (returnDetail) {
+      // createdIds 只含紀錄已寫入者（寫入後的通知階段拋錯時不為空），清單據此移除、避免重複申請
+      return { ok: false, message: "申請失敗：" + e.message, createdIds: createdIds, skippedNoChangeIds: skippedNoChangeIds };
+    }
     return "申請失敗：" + e.message;
   }
 }
