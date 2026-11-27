@@ -74,4 +74,142 @@ ok('L11 輸出可序列化（transferTime 為字串）',
   mismatch.listedNotLocked.every(a => typeof a.transferTime === 'string') &&
   mismatch.lockedNotListed[0].transferTime === t.toISOString());
 
+// ---------- 前端（Task 5）----------
+const store = read('alpine_store.html');
+const lockBlock = store.match(/\/\/ <print-lock-logic>[\s\S]*?\/\/ <\/print-lock-logic>/);
+assert.ok(lockBlock, '找不到 <print-lock-logic> 區段');
+const cartBlock = store.match(/\/\/ <cart-submit-result>[\s\S]*?\/\/ <\/cart-submit-result>/);
+assert.ok(cartBlock, '找不到 <cart-submit-result> 區段');
+const fe = {};
+vm.createContext(fe);
+vm.runInContext(lockBlock[0] + '\n' + cartBlock[0], fe);
+const MSG_CONTACT = '此財產的轉移申請單尚未列印，請聯絡資料更新承辦窗口列印後再操作';
+const MSG_SELF = '此財產的轉移申請單尚未列印，請先至『待列印轉移申請單』列印並更新狀態';
+
+check('F1 isPrintLockedAsset：開關 ∧ printPending === true',
+  [fe.isPrintLockedAsset(false, { printPending: true }), fe.isPrintLockedAsset(true, { printPending: true }),
+    fe.isPrintLockedAsset(true, {}), fe.isPrintLockedAsset(true, { printPending: 'true' }), fe.isPrintLockedAsset(true, null)],
+  [false, true, false, false, false]);
+check('F2 printLockReason 措辭逐字；未鎖回空字串',
+  [fe.printLockReason(true, { printPending: true }, false), fe.printLockReason(true, { printPending: true }, true),
+    fe.printLockReason(false, { printPending: true }, true), fe.printLockReason(true, { printPending: false }, false)],
+  [MSG_CONTACT, MSG_SELF, '', '']);
+{
+  const r = fe.classifyTransferSubmitResult({ ok: true, createdIds: ['P2'], skippedNoChangeIds: [], skippedPrintLockedIds: ['P1'] }, ['P1', 'P2']);
+  check('F3 分類器：被鎖者算失敗並列入 printLockedIds',
+    [r.successIds, r.failedIds, r.printLockedIds, r.skippedIds], [['P2'], ['P1'], ['P1'], []]);
+  const r2 = fe.classifyTransferSubmitResult({ ok: false, message: '申請出借失敗：x', createdIds: [], skippedNoChangeIds: [], skippedPrintLockedIds: ['P1', 'P2'] }, ['P1', 'P2']);
+  check('F3b 整批被鎖：全部失敗且皆為 printLockedIds', [r2.failedIds, r2.printLockedIds, !!r2.failureMessage], [['P1', 'P2'], ['P1', 'P2'], true]);
+  check('F3c 字串回傳仍帶空 printLockedIds', fe.classifyTransferSubmitResult('成功', ['A']).printLockedIds, []);
+}
+
+// 擷取 store 成員（以「\n            },」為結尾）
+function extractMember(src, head) {
+  const start = src.indexOf(head);
+  assert.ok(start !== -1, '找不到 ' + head);
+  const end = src.indexOf('\n            },', start);
+  return src.slice(start, end + '\n            },'.length);
+}
+const runGroupsSrc = (() => {
+  const start = store.indexOf('var runGroups = function');
+  assert.ok(start !== -1, '找不到 runGroups');
+  return store.slice(start, store.indexOf('var inventoryItems =', start));
+})();
+ok('F4 runGroups：三類皆帶 returnDetail 並經分類器',
+  runGroupsSrc.includes('formData.returnDetail = true;') && !runGroupsSrc.includes('if (isTransfer)') &&
+  runGroupsSrc.includes('AppShared.classifyTransferSubmitResult(result, group.assetIds)') &&
+  !runGroupsSrc.includes("{ successIds: group.assetIds, skippedIds: [], failedIds: [], failureMessage: '' }") &&
+  runGroupsSrc.includes('printLockedIds') &&
+  store.includes("runGroups(items.filter(function (i) { return i.actionType === 'LEND'; }), 'processBatchLending')") &&
+  store.includes("runGroups(items.filter(function (i) { return i.actionType === 'SCRAP'; }), 'processBatchScrapping')"));
+ok('F4b 結束 toast 附被鎖筆數', store.includes("' 筆尚未列印轉移申請單，已留在清單'"));
+
+const memberHeads = ['handleOpenTransferModal: function', 'handleOpenLendingModal: function', 'handleOpenScrapModal: function',
+  'commitActionSelection: function', 'openQueueActionModal: function', 'getSelectedAssetsForAction: function'];
+ok('F5 各入口原始碼皆呼叫 isPrintLocked', memberHeads.every(h => extractMember(store, h).includes('isPrintLocked(')));
+
+// 以實際 store 成員組成物件執行（管理員也不例外）
+const storeSrc = [
+  'transferPrintLockEnabled: false,', 'printTodoUserVisible: false,',
+  extractMember(store, 'get canSeePrintTodo()'),
+  extractMember(store, 'isPrintLocked: function'), extractMember(store, 'printLockReason: function'),
+  extractMember(store, 'applyTransferPrintLockEnabled: function'),
+  ...memberHeads.map(h => extractMember(store, h))
+].join('\n');
+function makeStore(over) {
+  const ctx = {
+    AppShared: { isPrintLockedAsset: fe.isPrintLockedAsset, printLockReason: fe.printLockReason },
+    ACTION_MODAL_BY_TYPE: { TRANSFER: 'transfer', LEND: 'lending', SCRAP: 'scrap' },
+    window: { AssetCartStore: { added: [], addOrUpdateItem(i) { this.added.push(i.assetId); return true; } } },
+    alert: () => {}
+  };
+  vm.createContext(ctx);
+  const st = vm.runInContext('({' + storeSrc + '})', ctx);
+  Object.assign(st, {
+    isAdmin: true, isAdminView: true, isAdvancedMode: false, transferOptions: {}, lendingOptions: {},
+    toasts: [], toastOrAlert(m, l) { this.toasts.push([m, l]); },
+    resolveAssetIsTask: () => false, hasInventoryTaskForActionPanel: () => true,
+    closeActionPanel() { this.panelClosed = true; }, actionPanelState: { assetId: '', asset: null },
+    assetMap: {}, resolveAssetDetail(id) { return this.assetMap[id] || null; }
+  }, over || {});
+  return { st, ctx };
+}
+{
+  const { st } = makeStore();
+  const locked = { assetId: 'P1', assetName: 'PC', printPending: true, canTransfer: true, canLend: true, canScrap: true, canOperate: true };
+  check('F6 開關關閉時不鎖', st.isPrintLocked(locked), false);
+  st.applyTransferPrintLockEnabled(true);
+  check('F6 applyTransferPrintLockEnabled(true) 後立即鎖（不需重載）', [st.transferPrintLockEnabled, st.isPrintLocked(locked), st.isPrintLocked({ printPending: false })], [true, true, false]);
+  check('F6b 管理員視角措辭', st.printLockReason(locked), MSG_SELF);
+  st.isAdminView = false;
+  check('F6c 一般使用者且待列印卡片不可見措辭', st.printLockReason(locked), MSG_CONTACT);
+  st.printTodoUserVisible = true;
+  check('F6d 待列印卡片開放給一般使用者措辭', st.printLockReason(locked), MSG_SELF);
+  st.isAdminView = true;
+
+  st.handleOpenTransferModal(locked); st.handleOpenLendingModal(locked); st.handleOpenScrapModal(locked);
+  check('F5b 三個 handleOpen*Modal 被鎖時 toast 擋下、不開彈窗', [st.quickActionModalType || null, st.toasts.map(t => t[1])], [null, ['warning', 'warning', 'warning']]);
+  ok('F5c toast 為說明措辭', st.toasts.every(t => t[0] === MSG_SELF));
+  st.handleOpenTransferModal({ assetId: 'P2', printPending: false });
+  check('F5d 未鎖照常開啟', st.quickActionModalType, 'transfer');
+
+  const { st: s2, ctx: c2 } = makeStore();
+  s2.applyTransferPrintLockEnabled(true);
+  s2.actionPanelState = { assetId: 'P1', asset: locked };
+  ['TRANSFER', 'LEND', 'SCRAP'].forEach(a => s2.commitActionSelection(a));
+  s2.commitActionSelection('INVENTORY', '正常');
+  check('F5e commitActionSelection：管理員也擋轉移／出借／報廢，盤點照常', [s2.toasts.length, c2.window.AssetCartStore.added], [3, ['P1']]);
+  s2.toasts = []; s2.quickActionModalType = undefined;
+  ['TRANSFER', 'LEND', 'SCRAP'].forEach(a => s2.openQueueActionModal(a));
+  check('F5f openQueueActionModal：管理員也擋', [s2.toasts.length, s2.quickActionModalType || null], [3, null]);
+
+  const { st: s3 } = makeStore();
+  s3.applyTransferPrintLockEnabled(true);
+  s3.assetMap = { P1: locked, P2: { assetId: 'P2', printPending: false, canOperate: true }, P3: { assetId: 'P3', printPending: true, canOperate: false } };
+  check('F5g 批次排除被鎖者', s3.getSelectedAssetsForAction('TRANSFER', ['P1', 'P2', 'P3']), ['P2']);
+  ok('F5h 批次提示被鎖筆數', s3.toasts.length === 1 && s3.toasts[0][0].includes('已自動排除 2 筆') && s3.toasts[0][0].includes('（其中 1 筆尚未列印轉移申請單）'));
+  check('F5i 盤點不排除', s3.getSelectedAssetsForAction('INVENTORY', ['P1', 'P2']), ['P1', 'P2']);
+}
+{
+  const refresh = extractMember(store, 'refreshCardData: function');
+  ok('F7 refreshCardData 以 getUserStateData 結果整批替換資產（printPending 隨之更新）',
+    refresh.includes("run('getUserStateData', forceUserScope)") &&
+    refresh.includes('self.allAssets = self.decorateAssetListForUserState(assetsResponse.value.assets);') &&
+    extractMember(store, 'decorateAssetForUserState: function').includes('return Object.assign({}, asset, {'));
+  ok('F7b 核心／bundle 載入讀入開關', store.includes('self.transferPrintLockEnabled = !!core.transferPrintLockEnabled;') &&
+    store.includes('if (secondary.transferPrintLockEnabled !== undefined) self.transferPrintLockEnabled = !!secondary.transferPrintLockEnabled;'));
+}
+{
+  const views = read('alpine_views.html');
+  ok('F8 列表：不可勾選、按鈕停用、標籤', views.includes('!store.isPrintLocked(a)') &&
+    views.includes("isSelectable = asset.status === '在庫' && !(printLocked && !store.isAdvancedMode)") &&
+    (views.match(/:disabled="row\.printLocked"/g) || []).length === 6 &&
+    (views.match(/class="print-lock-badge"/g) || []).length === 2 &&
+    /\.print-lock-badge\s*\{/.test(views) && /\.print-lock-disabled\s*\{/.test(views));
+  const inv = read('alpine_inventory_script.html');
+  ok('F9 動作面板 getter 含鎖定（管理員不例外）', (inv.match(/isPrintLocked\(this\.asset\)/g) || []).length >= 3 && inv.includes('get printLockReason()'));
+  const invModals = read('alpine_inventory_modals.html');
+  ok('F10 動作面板 title 優先顯示鎖定說明', [views, invModals].every(src => (src.match(/:title="printLockReason \|\| /g) || []).length === 3));
+}
+
 console.log(`✅ 轉移單未列印鎖定：${passed} 項通過`);

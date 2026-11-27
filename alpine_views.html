@@ -336,7 +336,9 @@ document.addEventListener('alpine:init', function () {
                 return this.assets.slice(start, start + this.ROWS_PER_PAGE);
             },
             get selectableAssets() {
-                return this.assets ? this.assets.filter(function (a) { return a.status === '在庫'; }) : [];
+                var store = this.$store.app;
+                // 轉移單未列印而鎖定者不可勾選（批次轉移／出借／報廢）
+                return this.assets ? this.assets.filter(function (a) { return a.status === '在庫' && !store.isPrintLocked(a); }) : [];
             },
             get isAllSelected() {
                 var store = this.$store.app;
@@ -363,7 +365,9 @@ document.addEventListener('alpine:init', function () {
                         assetLeaderEmail !== normalizedCurrentEmail &&
                         groupMemberEmailsLower.indexOf(assetLeaderEmail) !== -1;
                     var canCancel = store.canCancelAsset(asset, cancelCtx);
-                    var isSelectable = asset.status === '在庫';
+                    var printLocked = store.isPrintLocked(asset);
+                    // 被鎖者不可勾選（批次轉移／出借／報廢）；進階模式勾選框是開啟動作面板（含盤點），面板內已停用三個動作，故不隱藏
+                    var isSelectable = asset.status === '在庫' && !(printLocked && !store.isAdvancedMode);
                     // 注意:選取/展開狀態刻意「不」放進 row 物件 — 否則每次勾選都會重建
                     // 整頁 row 物件並重算所有列綁定(~500ms 停頓)。markup 改用
                     // $store.app.isAssetSelected() / isRowExpanded() 逐列 O(1) 查詢。
@@ -395,6 +399,8 @@ document.addEventListener('alpine:init', function () {
                         isTask: isTask,
                         canCancel: canCancel,
                         isSelectable: isSelectable,
+                        printLocked: printLocked,
+                        printLockReason: printLocked ? store.printLockReason(asset) : '',
                         isGroupMemberAsset: isGroupMemberAsset,
                         rowBaseClass: rowBaseClass,
                         borderClass: borderClass,
@@ -768,6 +774,13 @@ document.addEventListener('alpine:init', function () {
     .status-detail-cancel-actions { display: flex; justify-content: flex-end; gap: 8px; }
     .status-detail-cancel-back { padding: 6px 14px; color: #475569; border-radius: 8px; font-size: 14px; }
     .status-detail-cancel-back:hover { background: #ffe4e6; }
+    /* 轉移單未列印鎖定（spec 2026-11-27-transfer-print-lock；凍結 Tailwind 不保證收錄，改用具名 CSS） */
+    .print-lock-disabled { opacity: .45; cursor: not-allowed; }
+    .print-lock-badge {
+        display: inline-flex; align-items: center; margin-left: 4px; padding: 1px 8px; border-radius: 9999px;
+        border: 1px solid #fcd34d; background: #fffbeb; color: #b45309; font-size: 11px; font-weight: 600;
+        white-space: nowrap; vertical-align: middle;
+    }
     .status-detail-cancel-submit {
         display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px;
         background: #e11d48; color: #fff; border-radius: 8px; font-size: 14px; font-weight: 600;
@@ -1479,9 +1492,9 @@ document.addEventListener('alpine:init', function () {
                 <div>
                     <div class="action-panel__section-title">資產操作 ACTIONS</div>
                     <div class="action-panel__actions">
-                        <button type="button" class="action-panel__button action-panel__button--transfer" :disabled="!hasAsset || !canTransfer" :title="(!hasAsset || canTransfer) ? '' : '您沒有權限轉移此資產'" @click="$store.app.openQueueActionModal('TRANSFER')"><i class="fa-solid fa-right-left"></i>轉移</button>
-                        <button type="button" class="action-panel__button action-panel__button--lend" :disabled="!hasAsset || !canLend" :title="(!hasAsset || canLend) ? '' : '您沒有權限出借此資產'" @click="$store.app.openQueueActionModal('LEND')"><i class="fa-solid fa-hand-holding-hand"></i>出借</button>
-                        <button type="button" class="action-panel__button action-panel__button--scrap" :disabled="!hasAsset || !canScrap" :title="(!hasAsset || canScrap) ? '' : '您沒有權限報廢此資產'" @click="$store.app.openQueueActionModal('SCRAP')"><i class="fa-regular fa-trash-can"></i>報廢</button>
+                        <button type="button" class="action-panel__button action-panel__button--transfer" :disabled="!hasAsset || !canTransfer" :title="printLockReason || ((!hasAsset || canTransfer) ? '' : '您沒有權限轉移此資產')" @click="$store.app.openQueueActionModal('TRANSFER')"><i class="fa-solid fa-right-left"></i>轉移</button>
+                        <button type="button" class="action-panel__button action-panel__button--lend" :disabled="!hasAsset || !canLend" :title="printLockReason || ((!hasAsset || canLend) ? '' : '您沒有權限出借此資產')" @click="$store.app.openQueueActionModal('LEND')"><i class="fa-solid fa-hand-holding-hand"></i>出借</button>
+                        <button type="button" class="action-panel__button action-panel__button--scrap" :disabled="!hasAsset || !canScrap" :title="printLockReason || ((!hasAsset || canScrap) ? '' : '您沒有權限報廢此資產')" @click="$store.app.openQueueActionModal('SCRAP')"><i class="fa-regular fa-trash-can"></i>報廢</button>
                         <button type="button" class="action-panel__button action-panel__button--location-error" :disabled="!hasAsset" @click="$store.app.handleLocationErrorAction('position')"><i class="fa-solid fa-location-dot"></i>位置有誤</button>
                         <button type="button" class="action-panel__button action-panel__button--keeper-error" :disabled="!hasAsset" @click="$store.app.handleLocationErrorAction('keeper')"><i class="fa-solid fa-user-tag"></i>保管人有誤</button>
                         <button type="button" class="action-panel__button action-panel__button--tag-error" :disabled="!hasAsset" @click="$store.app.handleLocationErrorAction('tag')"><i class="fa-solid fa-tag"></i>標籤有誤</button>
@@ -1640,7 +1653,7 @@ document.addEventListener('alpine:init', function () {
                                                        :data-is-task="row.isTask ? 'true' : 'false'">
                                             </template>
                                             <template x-if="!row.isSelectable">
-                                                <span class="inline-flex h-4 w-4 items-center justify-center text-slate-300" title="僅「在庫」資產可選取">-</span>
+                                                <span class="inline-flex h-4 w-4 items-center justify-center text-slate-300" :title="row.printLockReason || '僅「在庫」資產可選取'">-</span>
                                             </template>
                                         </div>
                                         <div class="min-w-0 flex-1 space-y-2">
@@ -1664,6 +1677,7 @@ document.addEventListener('alpine:init', function () {
                                                         <span class="inline-flex items-center gap-1.5 rounded-full border font-medium whitespace-nowrap px-2.5 py-1 text-[11px]"
                                                               :class="row.statusBadgeClass" x-text="row.asset.status"></span>
                                                     </template>
+                                                    <span x-show="row.printLocked" class="print-lock-badge" :title="row.printLockReason">待列印</span>
                                                     <span class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold"
                                                           :class="row.asset.systemCategory === '舊系統' ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-blue-50 text-blue-700 border border-blue-200'"
                                                           x-text="row.asset.systemCategory"></span>
@@ -1736,15 +1750,18 @@ document.addEventListener('alpine:init', function () {
                                                 <template x-if="!row.isTask && row.asset.status === '在庫'">
                                                     <div class="flex flex-wrap gap-2">
                                                         <button type="button" x-show="$store.app.isAdminView || row.asset.canTransfer !== false" @click.stop="$store.app.handleOpenTransferModal(row.asset)"
-                                                                class="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold border-blue-200 bg-blue-50 text-blue-700" title="轉移">
+                                                                :disabled="row.printLocked" :class="row.printLocked ? 'print-lock-disabled' : ''" :title="row.printLockReason || '轉移'"
+                                                                class="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold border-blue-200 bg-blue-50 text-blue-700">
                                                             <i class="fa-solid fa-right-left text-base"></i><span>轉移</span>
                                                         </button>
                                                         <button type="button" x-show="$store.app.isAdminView || row.asset.canLend !== false" @click.stop="$store.app.handleOpenLendingModal(row.asset)"
-                                                                class="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold border-purple-200 bg-purple-50 text-purple-700" title="出借">
+                                                                :disabled="row.printLocked" :class="row.printLocked ? 'print-lock-disabled' : ''" :title="row.printLockReason || '出借'"
+                                                                class="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold border-purple-200 bg-purple-50 text-purple-700">
                                                             <i class="fa-solid fa-hand-holding-hand text-base"></i><span>出借</span>
                                                         </button>
                                                         <button type="button" x-show="$store.app.isAdminView || row.asset.canScrap !== false" @click.stop="$store.app.handleOpenScrapModal(row.asset)"
-                                                                class="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold border-rose-200 bg-rose-50 text-rose-700" title="報廢">
+                                                                :disabled="row.printLocked" :class="row.printLocked ? 'print-lock-disabled' : ''" :title="row.printLockReason || '報廢'"
+                                                                class="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold border-rose-200 bg-rose-50 text-rose-700">
                                                             <i class="fa-regular fa-trash-can text-base"></i><span>報廢</span>
                                                         </button>
                                                     </div>
@@ -1848,7 +1865,7 @@ document.addEventListener('alpine:init', function () {
                                                        :data-is-task="row.isTask ? 'true' : 'false'">
                                             </template>
                                             <template x-if="!row.isSelectable">
-                                                <span class="text-slate-300" title="僅「在庫」資產可選取">-</span>
+                                                <span class="text-slate-300" :title="row.printLockReason || '僅「在庫」資產可選取'">-</span>
                                             </template>
                                         </td>
                                         <td class="px-2 py-3 font-mono text-slate-600 whitespace-nowrap align-top" x-text="row.asset.assetId"></td>
@@ -1901,6 +1918,7 @@ document.addEventListener('alpine:init', function () {
                                                 <span class="inline-flex items-center gap-1.5 rounded-full border font-medium whitespace-nowrap px-2.5 py-1 text-xs"
                                                       :class="row.statusBadgeClass" x-text="row.asset.status"></span>
                                             </template>
+                                            <span x-show="row.printLocked" class="print-lock-badge" :title="row.printLockReason">待列印</span>
                                         </td>
                                         <td x-show="!$store.app.isAdvancedMode" class="px-2 py-3 text-left align-top whitespace-nowrap">
                                             <!-- 處理中狀態鎖定 -->
@@ -1917,15 +1935,18 @@ document.addEventListener('alpine:init', function () {
                                                 <template x-if="!row.isTask && row.asset.status === '在庫'">
                                                     <div class="flex justify-start gap-2">
                                                         <button type="button" x-show="$store.app.isAdminView || row.asset.canTransfer !== false" @click="$store.app.handleOpenTransferModal(row.asset)"
-                                                                class="text-blue-600 hover:text-blue-800 transition-colors p-1" title="轉移">
+                                                                :disabled="row.printLocked" :class="row.printLocked ? 'print-lock-disabled' : ''" :title="row.printLockReason || '轉移'"
+                                                                class="text-blue-600 hover:text-blue-800 transition-colors p-1">
                                                             <i class="fa-solid fa-right-left text-base"></i>
                                                         </button>
                                                         <button type="button" x-show="$store.app.isAdminView || row.asset.canLend !== false" @click="$store.app.handleOpenLendingModal(row.asset)"
-                                                                class="text-purple-600 hover:text-purple-800 transition-colors p-1" title="出借">
+                                                                :disabled="row.printLocked" :class="row.printLocked ? 'print-lock-disabled' : ''" :title="row.printLockReason || '出借'"
+                                                                class="text-purple-600 hover:text-purple-800 transition-colors p-1">
                                                             <i class="fa-solid fa-hand-holding-hand text-base"></i>
                                                         </button>
                                                         <button type="button" x-show="$store.app.isAdminView || row.asset.canScrap !== false" @click="$store.app.handleOpenScrapModal(row.asset)"
-                                                                class="text-red-600 hover:text-red-800 transition-colors p-1" title="報廢">
+                                                                :disabled="row.printLocked" :class="row.printLocked ? 'print-lock-disabled' : ''" :title="row.printLockReason || '報廢'"
+                                                                class="text-red-600 hover:text-red-800 transition-colors p-1">
                                                             <i class="fa-regular fa-trash-can text-base"></i>
                                                         </button>
                                                     </div>
