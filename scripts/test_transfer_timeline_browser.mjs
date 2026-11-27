@@ -73,7 +73,9 @@ window.AppShared = { getAssetAliasValue: a => a.assetAlias || '', getAssetAliasD
 function rec(seq, status, o) { return Object.assign({ seq: seq, appId: 'APP' + seq, appTime: '2026/01/0' + seq + ' 10:00', appTimeMs: seq, reviewTime: '', status: status,
   transferType: '保管人', proxyLabel: '', oldKeeper: '', newKeeper: '', oldUser: '', newUser: '', oldLocation: '', newLocation: '', applicantName: '甲', approverName: '', docUrl: '' }, o); }
 function asset(i, cat) {
-  var records = [rec(1, '已完成', { oldKeeper: '甲', newKeeper: '乙', oldLocation: 'R1', newLocation: 'R2', docUrl: 'https://doc/1', approverName: '乙' })];
+  // 第 1 筆：偶數已列印（有 R 欄連結）、奇數待列印；i%5===4 再加一筆已退回作為最新一筆
+  var records = [rec(1, '已完成', { oldKeeper: '甲', newKeeper: '乙', oldLocation: 'R1', newLocation: 'R2', docUrl: i % 2 === 0 ? 'https://doc/1' : '', approverName: '乙' })];
+  if (i > 0 && i % 5 === 4) records.push(rec(2, '已退回', { oldKeeper: '乙', newKeeper: '丙', oldLocation: 'R2', newLocation: 'R2' }));
   if (i === 0) records = records.concat([
     rec(2, '已取消', { oldKeeper: '乙', newKeeper: '丙', oldLocation: 'R2', newLocation: 'R2' }),
     rec(3, '已完成', { oldKeeper: '丁', newKeeper: '戊', oldLocation: 'R2', newLocation: 'R3', transferType: '【同組代理】保管人+地點（原保管人：丁，申請人：甲）', proxyLabel: '同組代理' }),
@@ -140,13 +142,21 @@ async function run() {
       applicant: steps[3].querySelector('.tl-step-people b').textContent.trim(),
       changedWeight: getComputedStyle(steps[0].querySelector('.tl-new--changed')).fontWeight,
       userHidden: !visible(Array.from(steps[0].querySelectorAll('.tl-field')).find(f => f.textContent.includes('使用人'))),
-      docLink: visible(steps[0].querySelector('.tl-doc-link')) };
+      docLink: visible(steps[0].querySelector('.tl-doc-link')),
+      stepBadges: Array.from(steps).map(s => s.querySelector('.tl-step-head .tl-badge').textContent.trim()),
+      latestWeight: getComputedStyle(steps[3].querySelector('.tl-step-head .tl-badge')).fontWeight,
+      otherWeight: getComputedStyle(steps[0].querySelector('.tl-step-head .tl-badge')).fontWeight };
+    r.rowBadges = $$('.tl-asset-row')[0].querySelectorAll('.tl-badge-list .tl-badge').length ? Array.from($$('.tl-asset-row')[0].querySelectorAll('.tl-badge-list .tl-badge')).map(b => b.textContent.trim()) : [];
     $$('.tl-asset-row')[0].click(); await wait(50);
     r.collapse = $$('.tl-detail-row').length;
 
     byText('.tl-filter-btn', '待接收').click(); await wait(50);
     r.filter = { rows: rowIds(), activeBg: getComputedStyle(byText('.tl-filter-btn', '待接收')).backgroundColor, activeClass: byText('.tl-filter-btn', '待接收').className,
       labels: $$('.tl-filter-btn').map(b => b.textContent.trim()) };
+    byText('.tl-filter-btn', '已退回').click(); await wait(50);
+    const retRow = $$('.tl-asset-row')[0];
+    r.returned = { count: $$('.tl-asset-row').length, first: rowIds()[0], badges: Array.from(retRow.querySelectorAll('.tl-badge-list .tl-badge')).map(b => b.textContent.trim()),
+      bg: getComputedStyle(retRow.querySelector('.tl-badge-list .tl-badge')).backgroundColor };
     byText('.tl-filter-btn', '全部').click(); await wait(30);
     const input = $('.tl-filter-group').closest('.print-modal-tab-body').querySelector('.transfer-search-input');
     input.value = '李大華'; input.dispatchEvent(new Event('input')); await wait(50);
@@ -157,6 +167,8 @@ async function run() {
 
     byText('.transfer-sortable-th', '財產編號').click(); await wait(50);
     r.sortAsc = rowIds().slice(0, 3);
+    byText('.transfer-sortable-th', '狀態').click(); await wait(50);
+    r.sortStatus = $$('.tl-asset-row').map(tr => tr.querySelector('.tl-badge--latest').textContent.trim()).filter((v, i, a) => a.indexOf(v) === i);
 
     const radio = v => $$('input[name="transferCategoryTimeline"]').find(i => i.value === v);
     radio('非消耗品').click(); await waitFor(() => rowIds()[0] && rowIds()[0].startsWith('I'), 2000); await wait(30);
@@ -206,7 +218,13 @@ ok(r.expand.userHidden, '使用人皆空白時不顯示使用人欄');
 ok(r.expand.docLink, '有文件時顯示「開啟文件」');
 ok(r.collapse === 1, '再點一次收合');
 ok(r.filter.rows.length === 1 && r.filter.rows[0] === 'P0' && r.filter.activeBg === 'rgb(147, 51, 234)', '狀態篩選「待接收」並套用具名 CSS');
-ok(r.filter.labels.join('|') === '全部（55）|待接收（1）|待列印（27）|已列印（27）', '篩選鈕顯示各狀態筆數');
+ok(r.filter.labels.join('|') === '全部（55）|待接收（1）|待列印（22）|已列印（21）|已退回（11）|已取消（0）', '六顆篩選鈕依最新狀態顯示財產數');
+ok(JSON.stringify(r.rowBadges) === JSON.stringify(['＊待接收1', '待列印1', '已列印1', '已取消1']), '狀態欄：＊最新狀態排第一，其餘依序附筆數');
+ok(JSON.stringify(r.expand.stepBadges) === JSON.stringify(['已列印', '已取消', '待列印', '＊待接收']), '時間軸：已完成依 R 欄拆成已列印／待列印，最新一筆加＊');
+ok(Number(r.expand.latestWeight) >= 700 && Number(r.expand.otherWeight) < 700, '最新一筆標籤加粗，其餘不加粗');
+ok(r.returned.count === 11 && r.returned.first === 'P4' && JSON.stringify(r.returned.badges) === JSON.stringify(['＊已退回1', '已列印1']), '篩選已退回：最新一筆為退回者，顯示「＊已退回1」');
+ok(r.returned.bg === 'rgb(255, 228, 230)', '已退回標籤為淡紅色');
+ok(JSON.stringify(r.sortStatus) === JSON.stringify(['＊待接收1', '＊待列印1', '＊已列印1', '＊已退回1']), '狀態表頭排序依最新狀態順序');
 ok(r.search.length === 1 && r.search[0] === 'P0', '搜尋涵蓋歷程申請人');
 ok(r.noMatch, '查無符合時顯示提示');
 ok(r.sortAsc.join(',') === 'P0,P1,P2', '表頭排序（財產編號數字排序）');

@@ -56,7 +56,9 @@
     .tl-badge--receive { background: #e0f2fe; color: #075985; }
     .tl-badge--print { background: #fef3c7; color: #92400e; }
     .tl-badge--printed { background: #dcfce7; color: #166534; }
-    .tl-badge--done { background: #ede9fe; color: #5b21b6; }
+    .tl-badge--returned { background: #ffe4e6; color: #9f1239; }
+    .tl-badge--latest { font-weight: 700; }
+    .tl-badge-list { display: inline-flex; flex-wrap: wrap; gap: 0.25rem; }
     .tl-badge--none { background: #f1f5f9; color: #64748b; }
     .tl-steps { list-style: none; margin: 0; padding: 0 0 0 1rem; border-left: 2px solid #d8b4fe; }
     .tl-step { position: relative; padding: 0.5rem 0 0.75rem 0.75rem; }
@@ -675,7 +677,9 @@ document.addEventListener('alpine:init', function () {
     // <transfer-timeline-logic>（財產轉移歷程分頁純函式，spec 2026-11-27；scripts/test_transfer_timeline.mjs 擷取此段測試）
     var TransferTimelineLogic = window.TransferTimelineLogic = (function () {
         var PAGE_SIZE = 50;
-        var STATUS_OPTIONS = ['全部', '待接收', '待列印', '已列印'];
+        // 單筆紀錄的顯示狀態（已完成依 R 欄文件連結拆成待列印／已列印），亦為排序與標籤排列順序
+        var STATUS_ORDER = ['待接收', '待列印', '已列印', '已退回', '已取消'];
+        var STATUS_OPTIONS = ['全部'].concat(STATUS_ORDER);
         var FIELDS = [
             { key: 'keeper', label: '保管人', old: 'oldKeeper', 'new': 'newKeeper' },
             { key: 'user', label: '使用人', old: 'oldUser', 'new': 'newUser' },
@@ -688,12 +692,47 @@ document.addEventListener('alpine:init', function () {
             return str(transferType).replace(/^【[^】]*】/, '').replace(/（[^）]*）/g, '').trim() || '地點';
         }
 
-        // 財產層級狀態：待接收 > 待列印／已列印（有已完成時依總表已上傳欄）> 無有效轉移
-        function assetStatus(records, isUploaded) {
+        // 單筆顯示狀態：已完成且 R 欄有文件連結 → 已列印，否則待列印；其餘照 H 欄（不參考總表已上傳欄）
+        function recordStatus(r) {
+            var s = str(r && r.status);
+            if (s === '已完成') return str(r.docUrl) ? '已列印' : '待列印';
+            return s;
+        }
+        function statusRank(status) {
+            var i = STATUS_ORDER.indexOf(status);
+            return i === -1 ? STATUS_ORDER.length : i;
+        }
+
+        // 最新一筆：申請時間最新者，同時間取工作表較下方（後端已依時間＋列序排好，取較後者）；
+        // 無申請時間者不比較，全部都無時間時取最後一筆
+        function latestIndex(records) {
             var recs = records || [];
-            if (recs.some(function (r) { return r.status === '待接收'; })) return '待接收';
-            if (!recs.some(function (r) { return r.status === '已完成'; })) return '無有效轉移';
-            return isUploaded ? '已列印' : '待列印';
+            var best = -1;
+            recs.forEach(function (r, i) {
+                var ms = r.appTimeMs;
+                if (ms === null || ms === undefined) return;
+                if (best === -1 || ms >= recs[best].appTimeMs) best = i;
+            });
+            return best === -1 ? recs.length - 1 : best;
+        }
+
+        // 狀態欄標籤：每種出現的狀態一個（含筆數），最新一筆的狀態排第一並標 latest，其餘依 STATUS_ORDER
+        function statusSummary(records, latestIdx) {
+            var recs = records || [];
+            var counts = {};
+            var order = [];
+            recs.forEach(function (r) {
+                var s = recordStatus(r) || '-';
+                if (!counts[s]) { counts[s] = 0; order.push(s); }
+                counts[s]++;
+            });
+            var latest = latestIdx >= 0 && latestIdx < recs.length ? (recordStatus(recs[latestIdx]) || '-') : null;
+            order.sort(function (a, b) {
+                if (a === latest) return -1;
+                if (b === latest) return 1;
+                return statusRank(a) - statusRank(b);
+            });
+            return order.map(function (s) { return { status: s, count: counts[s], latest: s === latest }; });
         }
 
         // 標記每筆的變動欄位與不連續（只和上一筆「已完成」比對；已取消／已退回不判斷也不作為基準）
@@ -734,9 +773,15 @@ document.addEventListener('alpine:init', function () {
 
         function decorate(assets) {
             return (assets || []).map(function (a) {
+                var recs = a.records || [];
+                var li = latestIndex(recs);
+                var records = annotateRecords(recs).map(function (r, i) {
+                    return Object.assign(r, { displayStatus: recordStatus(r), isLatest: i === li });
+                });
                 return Object.assign({}, a, {
-                    records: annotateRecords(a.records),
-                    status: assetStatus(a.records, a.isUploaded),
+                    records: records,
+                    status: li >= 0 ? recordStatus(recs[li]) : '',
+                    statusSummary: statusSummary(recs, li),
                     recordCount: (a.records || []).length,
                     searchText: buildSearchText(a)
                 });
@@ -772,6 +817,16 @@ document.addEventListener('alpine:init', function () {
                     c = a.latestAppTimeMs - b.latestAppTimeMs;
                 }
                 else if (col === 'recordCount') c = a.recordCount - b.recordCount;
+                else if (col === 'status') {
+                    // 依最新狀態順序；同狀態不論升降冪皆依最近申請時間新到舊（無時間置後）
+                    c = statusRank(a.status) - statusRank(b.status);
+                    if (c === 0) {
+                        var xn = a.latestAppTimeMs === null || a.latestAppTimeMs === undefined;
+                        var yn = b.latestAppTimeMs === null || b.latestAppTimeMs === undefined;
+                        if (xn || yn) return xn === yn ? 0 : (xn ? 1 : -1);
+                        return b.latestAppTimeMs - a.latestAppTimeMs;
+                    }
+                }
                 else c = str(a[col]).localeCompare(str(b[col]), 'zh-TW', { numeric: true });
                 return c * sign;
             });
@@ -791,15 +846,20 @@ document.addEventListener('alpine:init', function () {
             return (rows || []).filter(function (a) { return a.status === status; }).length;
         }
 
-        var ASSET_BADGE = { '待接收': 'tl-badge--receive', '待列印': 'tl-badge--print', '已列印': 'tl-badge--printed', '無有效轉移': 'tl-badge--none' };
-        var RECORD_BADGE = { '待接收': 'tl-badge--receive', '已完成': 'tl-badge--done', '已取消': 'tl-badge--none', '已退回': 'tl-badge--none' };
-        function assetBadgeClass(status) { return 'tl-badge ' + (ASSET_BADGE[status] || 'tl-badge--none'); }
-        function recordBadgeClass(status) { return 'tl-badge ' + (RECORD_BADGE[status] || 'tl-badge--none'); }
+        var BADGE = { '待接收': 'tl-badge--receive', '待列印': 'tl-badge--print', '已列印': 'tl-badge--printed', '已退回': 'tl-badge--returned', '已取消': 'tl-badge--none' };
+        function badgeClass(status, latest) {
+            return 'tl-badge ' + (BADGE[status] || 'tl-badge--none') + (latest ? ' tl-badge--latest' : '');
+        }
+        // 最新一筆前加全形「＊」；狀態欄標籤附筆數
+        function badgeText(status, latest, count) {
+            return (latest ? '＊' : '') + (status || '-') + (count === undefined ? '' : String(count));
+        }
 
-        return { PAGE_SIZE: PAGE_SIZE, STATUS_OPTIONS: STATUS_OPTIONS, FIELDS: FIELDS, typeCore: typeCore,
-            assetStatus: assetStatus, annotateRecords: annotateRecords, buildSearchText: buildSearchText, decorate: decorate,
+        return { PAGE_SIZE: PAGE_SIZE, STATUS_ORDER: STATUS_ORDER, STATUS_OPTIONS: STATUS_OPTIONS, FIELDS: FIELDS, typeCore: typeCore,
+            recordStatus: recordStatus, statusRank: statusRank, latestIndex: latestIndex, statusSummary: statusSummary,
+            annotateRecords: annotateRecords, buildSearchText: buildSearchText, decorate: decorate,
             filterAndSort: filterAndSort, paginate: paginate, countByStatus: countByStatus,
-            assetBadgeClass: assetBadgeClass, recordBadgeClass: recordBadgeClass };
+            badgeClass: badgeClass, badgeText: badgeText };
     })();
     // </transfer-timeline-logic>
 
@@ -977,8 +1037,8 @@ document.addEventListener('alpine:init', function () {
             get tlPage() { return TransferTimelineLogic.paginate(this.tlFiltered, this.tlPageNo); },
             tlTypeCore: function (transferType) { return TransferTimelineLogic.typeCore(transferType); },
             tlStatusCount: function (status) { return TransferTimelineLogic.countByStatus(this.tlAssets, status); },
-            tlAssetBadge: function (status) { return TransferTimelineLogic.assetBadgeClass(status); },
-            tlRecordBadge: function (status) { return TransferTimelineLogic.recordBadgeClass(status); },
+            tlBadge: function (status, latest) { return TransferTimelineLogic.badgeClass(status, latest); },
+            tlBadgeText: function (status, latest, count) { return TransferTimelineLogic.badgeText(status, latest, count); },
             tlToggleSort: function (col) {
                 if (this.tlSortCol === col) {
                     if (this.tlSortDir === 'asc') { this.tlSortDir = 'desc'; }
@@ -1931,7 +1991,7 @@ document.addEventListener('alpine:init', function () {
                                                     <td class="px-3 py-2" x-text="asset.currentUser || '-'"></td>
                                                     <td class="px-3 py-2" x-text="asset.currentLocation || '-'"></td>
                                                     <td class="px-3 py-2" x-text="asset.recordCount"></td>
-                                                    <td class="px-3 py-2"><span :class="tlAssetBadge(asset.status)" x-text="asset.status"></span></td>
+                                                    <td class="px-3 py-2"><span class="tl-badge-list"><template x-for="b in asset.statusSummary" :key="b.status"><span :class="tlBadge(b.status, b.latest)" x-text="tlBadgeText(b.status, b.latest, b.count)"></span></template></span></td>
                                                     <td class="px-3 py-2" x-text="asset.latestAppTime || '-'"></td>
                                                 </tr>
                                                 <template x-if="tlIsExpanded(asset.assetId)">
@@ -1944,7 +2004,7 @@ document.addEventListener('alpine:init', function () {
                                                                             <span class="tl-step-seq" x-text="'第 ' + rec.seq + ' 筆'"></span>
                                                                             <span class="tl-step-time" x-text="rec.appTime || '-'"></span>
                                                                             <span class="tl-step-review" x-show="rec.reviewTime" x-text="'審核：' + rec.reviewTime"></span>
-                                                                            <span :class="tlRecordBadge(rec.status)" x-text="rec.status || '-'"></span>
+                                                                            <span :class="tlBadge(rec.displayStatus, rec.isLatest)" x-text="tlBadgeText(rec.displayStatus, rec.isLatest)"></span>
                                                                             <span class="tl-proxy" x-show="rec.proxyLabel" x-text="rec.proxyLabel"></span>
                                                                             <span class="tl-type" x-text="tlTypeCore(rec.transferType)"></span>
                                                                             <span class="tl-warn" x-show="rec.discontinuity.length > 0" x-text="'⚠ 與上一筆不連續（' + rec.discontinuity.join('、') + '）'"></span>

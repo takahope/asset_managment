@@ -128,10 +128,20 @@ vm.runInContext(block[0], fctx);
 const TL = fctx.window.TransferTimelineLogic;
 
 const rec = (status, o) => Object.assign({ status: status, oldKeeper: '', newKeeper: '', oldUser: '', newUser: '', oldLocation: '', newLocation: '' }, o);
-check('F1 有待接收 → 待接收', TL.assetStatus([rec('已完成'), rec('待接收')], true), '待接收');
-check('F2 已完成且未上傳 → 待列印', TL.assetStatus([rec('已完成')], false), '待列印');
-check('F3 已完成且已上傳 → 已列印', TL.assetStatus([rec('已完成'), rec('已取消')], true), '已列印');
-check('F4 只有已取消／已退回 → 無有效轉移', TL.assetStatus([rec('已取消'), rec('已退回')], false), '無有效轉移');
+check('F1 已完成有 R 欄連結 → 已列印', TL.recordStatus(rec('已完成', { docUrl: 'https://doc/1' })), '已列印');
+check('F2 已完成無 R 欄連結 → 待列印（不看總表已上傳欄）', TL.recordStatus(rec('已完成', { docUrl: '  ' })), '待列印');
+check('F3 其他狀態照 H 欄', ['待接收', '已取消', '已退回'].map(s => TL.recordStatus(rec(s, { docUrl: 'x' }))), ['待接收', '已取消', '已退回']);
+check('F4 最新一筆：申請時間最新、同時間取較後列、無時間不比較、全無時間取最後',
+  [TL.latestIndex([rec('已完成', { appTimeMs: 5 }), rec('已完成', { appTimeMs: 9 }), rec('已完成', { appTimeMs: null })]),
+   TL.latestIndex([rec('已完成', { appTimeMs: 9 }), rec('已退回', { appTimeMs: 9 })]),
+   TL.latestIndex([rec('已完成', { appTimeMs: null }), rec('已完成', { appTimeMs: null })]),
+   TL.latestIndex([])], [1, 1, 1, -1]);
+const sum = recs => TL.statusSummary(recs, TL.latestIndex(recs)).map(b => TL.badgeText(b.status, b.latest, b.count));
+check('F4a 最新待列印排第一，其餘依序並附筆數', sum([rec('已完成', { appTimeMs: 1, docUrl: 'u' }), rec('已完成', { appTimeMs: 2, docUrl: 'u' }), rec('已完成', { appTimeMs: 3 })]), ['＊待列印1', '已列印2']);
+check('F4b 最新已退回', sum([rec('已完成', { appTimeMs: 1, docUrl: 'u' }), rec('已完成', { appTimeMs: 2, docUrl: 'u' }), rec('已退回', { appTimeMs: 3 })]), ['＊已退回1', '已列印2']);
+check('F4c 已退回多筆、最新已列印、含已取消與待接收順序', sum([rec('已退回', { appTimeMs: 1 }), rec('已取消', { appTimeMs: 2 }), rec('已退回', { appTimeMs: 3 }),
+  rec('待接收', { appTimeMs: null }), rec('已完成', { appTimeMs: 4, docUrl: 'u' })]), ['＊已列印1', '待接收1', '已退回2', '已取消1']);
+check('F4d 單筆待接收', sum([rec('待接收', { appTimeMs: 1 })]), ['＊待接收1']);
 
 const annotated = TL.annotateRecords([
   rec('已完成', { oldKeeper: '甲', newKeeper: '乙', oldLocation: 'R1', newLocation: 'R2' }),
@@ -153,28 +163,37 @@ check('F13 上一筆新值空白時用其舊值', TL.annotateRecords([rec('已�
 const mk = (id, ms, recs, extra) => Object.assign({ assetId: id, assetName: '名' + id, assetAlias: '', modelBrand: '', currentKeeper: '', currentUser: '', currentLocation: '',
   isUploaded: false, latestAppTime: ms === null ? '' : 't' + ms, latestAppTimeMs: ms, records: recs }, extra || {});
 const rows = TL.decorate([
-  mk('P10', 100, [rec('已完成', { applicantName: '李大華' })]),
-  mk('P2', 300, [rec('待接收', { newLocation: 'B219' })]),
-  mk('P1', null, [rec('已取消')]),
-  mk('P3', 200, [rec('已完成'), rec('已完成')], { isUploaded: true })
+  mk('P10', 100, [rec('已完成', { applicantName: '李大華', appTimeMs: 100 })]),
+  mk('P2', 300, [rec('待接收', { newLocation: 'B219', appTimeMs: 300 })]),
+  mk('P1', null, [rec('已取消', { appTimeMs: null })]),
+  mk('P3', 200, [rec('已完成', { appTimeMs: 150, docUrl: 'u' }), rec('已完成', { appTimeMs: 200, docUrl: 'u' })], { isUploaded: false }),
+  mk('P4', 50, [rec('已完成', { appTimeMs: 40, docUrl: 'u' }), rec('已退回', { appTimeMs: 50 })], { isUploaded: true })
 ]);
-check('F14 decorate 狀態與筆數', rows.map(r => [r.assetId, r.status, r.recordCount]), [['P10', '待列印', 1], ['P2', '待接收', 1], ['P1', '無有效轉移', 1], ['P3', '已列印', 2]]);
+check('F14 decorate 最新狀態與筆數', rows.map(r => [r.assetId, r.status, r.recordCount]), [['P10', '待列印', 1], ['P2', '待接收', 1], ['P1', '已取消', 1], ['P3', '已列印', 2], ['P4', '已退回', 2]]);
+check('F14a 時間軸每筆顯示狀態與最新標記', rows[4].records.map(r => [r.displayStatus, r.isLatest]), [['已列印', false], ['已退回', true]]);
+check('F14b 狀態欄標籤', rows[4].statusSummary.map(b => TL.badgeText(b.status, b.latest, b.count)), ['＊已退回1', '已列印1']);
 const ids = list => list.map(r => r.assetId);
-check('F15 預設依最近申請時間新到舊，無時間置後', ids(TL.filterAndSort(rows, {})), ['P2', 'P3', 'P10', 'P1']);
-check('F16 狀態篩選', ids(TL.filterAndSort(rows, { status: '待列印' })), ['P10']);
+check('F15 預設依最近申請時間新到舊，無時間置後', ids(TL.filterAndSort(rows, {})), ['P2', 'P3', 'P10', 'P4', 'P1']);
+check('F16 狀態篩選依最新狀態', [ids(TL.filterAndSort(rows, { status: '待列印' })), ids(TL.filterAndSort(rows, { status: '已列印' })), ids(TL.filterAndSort(rows, { status: '已退回' }))], [['P10'], ['P3'], ['P4']]);
 check('F17 搜尋涵蓋歷程申請人', ids(TL.filterAndSort(rows, { search: '李大華' })), ['P10']);
 check('F18 搜尋涵蓋歷程地點（不分大小寫）', ids(TL.filterAndSort(rows, { search: 'b219' })), ['P2']);
-check('F19 財產編號數字排序', ids(TL.filterAndSort(rows, { sortCol: 'assetId', sortDir: 'asc' })), ['P1', 'P2', 'P3', 'P10']);
+check('F19 財產編號數字排序', ids(TL.filterAndSort(rows, { sortCol: 'assetId', sortDir: 'asc' })), ['P1', 'P2', 'P3', 'P4', 'P10']);
 check('F20 筆數降冪', ids(TL.filterAndSort(rows, { sortCol: 'recordCount', sortDir: 'desc' })).slice(0, 1), ['P3']);
-check('F21 時間升冪且無時間仍置後', ids(TL.filterAndSort(rows, { sortCol: 'latestAppTime', sortDir: 'asc' })), ['P10', 'P3', 'P2', 'P1']);
-check('F22 時間降冪且無時間仍置後', ids(TL.filterAndSort(rows, { sortCol: 'latestAppTime', sortDir: 'desc' })), ['P2', 'P3', 'P10', 'P1']);
-check('F23 狀態計數', TL.STATUS_OPTIONS.map(s => TL.countByStatus(rows, s)), [4, 1, 1, 1]);
+check('F21 時間升冪且無時間仍置後', ids(TL.filterAndSort(rows, { sortCol: 'latestAppTime', sortDir: 'asc' })), ['P4', 'P10', 'P3', 'P2', 'P1']);
+check('F22 時間降冪且無時間仍置後', ids(TL.filterAndSort(rows, { sortCol: 'latestAppTime', sortDir: 'desc' })), ['P2', 'P3', 'P10', 'P4', 'P1']);
+const sameStatus = TL.decorate([mk('Q1', 10, [rec('已完成', { appTimeMs: 10 })]), mk('Q2', 30, [rec('已完成', { appTimeMs: 30 })]), mk('Q3', null, [rec('已完成', { appTimeMs: null })]), mk('Q4', 20, [rec('待接收', { appTimeMs: 20 })])]);
+check('F22a 狀態升冪：待接收→待列印→已列印→已退回→已取消', ids(TL.filterAndSort(rows, { sortCol: 'status', sortDir: 'asc' })), ['P2', 'P10', 'P3', 'P4', 'P1']);
+check('F22b 狀態降冪', ids(TL.filterAndSort(rows, { sortCol: 'status', sortDir: 'desc' })), ['P1', 'P4', 'P3', 'P10', 'P2']);
+check('F22c 同狀態依最近申請時間新到舊（升降冪皆同，無時間置後）', [ids(TL.filterAndSort(sameStatus, { sortCol: 'status', sortDir: 'asc' })), ids(TL.filterAndSort(sameStatus, { sortCol: 'status', sortDir: 'desc' }))], [['Q4', 'Q2', 'Q1', 'Q3'], ['Q2', 'Q1', 'Q3', 'Q4']]);
+check('F23 篩選鈕與計數（以財產為單位）', [TL.STATUS_OPTIONS, TL.STATUS_OPTIONS.map(s => TL.countByStatus(rows, s))], [['全部', '待接收', '待列印', '已列印', '已退回', '已取消'], [5, 1, 1, 1, 1, 1]]);
 
 const many = Array.from({ length: 120 }, (_, i) => ({ assetId: 'A' + i }));
 check('F24 每頁 50 筆', [TL.paginate(many, 1).rows.length, TL.paginate(many, 3).rows.length, TL.paginate(many, 1).pageCount], [50, 20, 3]);
 check('F25 頁碼夾在範圍內', [TL.paginate(many, 9).page, TL.paginate(many, 0).page, TL.paginate([], 1).page], [3, 1, 1]);
 check('F26 範圍文字', [TL.paginate(many, 3).from, TL.paginate(many, 3).to, TL.paginate([], 1).from], [101, 120, 0]);
-check('F27 標籤 class', [TL.assetBadgeClass('待列印'), TL.recordBadgeClass('已退回'), TL.recordBadgeClass('???')], ['tl-badge tl-badge--print', 'tl-badge tl-badge--none', 'tl-badge tl-badge--none']);
+check('F27 標籤 class', [TL.badgeClass('待列印'), TL.badgeClass('已退回', true), TL.badgeClass('已取消'), TL.badgeClass('???')],
+  ['tl-badge tl-badge--print', 'tl-badge tl-badge--returned tl-badge--latest', 'tl-badge tl-badge--none', 'tl-badge tl-badge--none']);
+check('F28 標籤文字', [TL.badgeText('已列印', false, 3), TL.badgeText('已退回', true, 1), TL.badgeText('待接收', true), TL.badgeText('', false)], ['已列印3', '＊已退回1', '＊待接收', '-']);
 
 // ---------- markup 繫結 ----------
 ok('M1 分頁按鈕', html.includes(">財產轉移歷程</button>"));
