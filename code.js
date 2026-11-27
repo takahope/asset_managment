@@ -208,7 +208,7 @@ const USERSTATE_ASSET_DTO_FIELDS = [
   'leader', 'leaderEmail', 'userEmail', 'location', 'status',
   'category', 'group', 'userName', 'sourceSheet', 'useLife',
   'purchaseDate', 'isItAsset', 'isActuallyComputer', 'isIsoScope', 'ismsAssetId', 'propertyCategory',
-  'canTransfer', 'canLend', 'canScrap', 'canOperate'
+  'canTransfer', 'canLend', 'canScrap', 'canOperate', 'printPending'
 ];
 
 // 行動駐站清單（出借「借出後放置地點」下拉選單擴充來源）工作表欄位索引
@@ -1293,7 +1293,8 @@ function getUserStateData(forceUserScope, options) {
       canTransfer: canTransfer,
       canLend: canLend,
       canScrap: canScrap,
-      canOperate: canOperate
+      canOperate: canOperate,
+      printPending: isAssetPrintPending_(asset) // 待列印轉移申請單（不論鎖定開關，前端依開關判斷）
     };
     if (!skipDisplayDate) {
       record.purchaseDateDisplay = formatUserStateDateDisplay_(asset.purchaseDate, scriptTimeZone);
@@ -1364,6 +1365,7 @@ function getUserStateCore(forceUserScope) {
       userState:         userState,
       inventoryEnabled:  isInventoryFeatureEnabled(), // 廉價旗標，前端需先知道以決定是否顯示盤點
       printTodoUserVisible: isPrintTodoUserVisible_(), // 待列印卡片是否對一般使用者開放
+      transferPrintLockEnabled: isTransferPrintLockEnabled_(), // 轉移單未列印鎖定開關
       locationErrorMode: getLocationErrorMode_(),      // ✨ 位置有誤執行模式（immediate/queue），前端按鈕分流用
       userEmailNotifyEnabled: isUserEmailEnabled(),    // ✨ 一般使用者郵件通知開關狀態
       timings:           timings
@@ -1442,6 +1444,7 @@ function getUserStateBundle(forceUserScope) {
       userState:        userState,
       inventoryEnabled: isInventoryFeatureEnabled(),
       printTodoUserVisible: isPrintTodoUserVisible_(),
+      transferPrintLockEnabled: isTransferPrintLockEnabled_(),
       inventory:        secondary.inventory,
       transferCount:    secondary.transferCount,
       transfer:         secondary.transfer,
@@ -5699,6 +5702,7 @@ function getSystemSettings() {
     inventoryFeatureEnabled: props.getProperty('INVENTORY_FEATURE_ENABLED') !== 'false',
     fabMenuEnabled: props.getProperty('FAB_MENU_ENABLED') !== 'false',
     printTodoUserVisible: isPrintTodoUserVisible_(),
+    transferPrintLockEnabled: isTransferPrintLockEnabled_(),
     locationErrorMode: getLocationErrorMode_(), // ✨ 位置有誤執行模式
     // ✨ 實驗組公用財產設定
     labCommonCustodianEmail: props.getProperty('LAB_COMMON_CUSTODIAN_EMAIL') || '',
@@ -5771,6 +5775,9 @@ function saveSystemSettings(settings) {
   }
   if (s.printTodoUserVisible !== undefined) {
     props.setProperty('PRINT_TODO_USER_VISIBLE', String(!!s.printTodoUserVisible));
+  }
+  if (s.transferPrintLockEnabled !== undefined) {
+    props.setProperty('TRANSFER_PRINT_LOCK_ENABLED', String(!!s.transferPrintLockEnabled));
   }
   if (s.fabMenuEnabled !== undefined) {
     props.setProperty('FAB_MENU_ENABLED', String(!!s.fabMenuEnabled));

@@ -112,6 +112,20 @@ return {
 4. `clasp deploy` 建新版本
 5. 更新 Web App 部署設定(必要時)
 
+### 2026-11-27 轉移單未列印時鎖定轉移／出借／報廢
+- 需求：轉移完成後、列印轉移申請單前即可再轉移；A→B→C 時待列印清單只剩 B→C，上傳與審核的管理員對不上實際異動。
+- 規則：
+  1. 開關：Script Property `TRANSFER_PRINT_LOCK_ENABLED`（`'true'` 才開，預設關；`isTransferPrintLockEnabled_()`），設定頁「一般設定」開關「轉移單未列印時鎖定轉移／出借／報廢」（「待列印卡片可見」下方）；前端經 `getUserStateCore`／bundle 的 `transferPrintLockEnabled` 取得，儲存後 `applyTransferPrintLockEnabled` 即時套用。
+  2. 鎖定（`isAssetPrintPending_`）：總表 Q 欄（接收時間）去空白後有值 且 R 欄去空白後 ≠ `V`（只認大寫，與待列印清單相同）。解鎖只認 R = V（列印後「更新狀態」或「退回轉移」）；「僅列印不更新狀態」仍鎖。所有轉移模式一致，管理員不例外。
+  3. 擋轉移、出借、報廢；不擋盤點、ISMS、管理員編輯、退回轉移、歸還、檢視。出借、報廢不寫 Q／R 欄，不影響判斷。
+  4. 後端 `processBatchTransferApplication`／`processBatchLending`／`processBatchScrapping`：權限檢查後、在庫判斷前逐筆略過被鎖者，訊息附「（尚未列印轉移申請單，已略過 N 筆：編號…）」（最多 20 筆）；整批皆被鎖 → 申請失敗，說明依 `canPrintSelf`（`isAdmin || isPrintTodoUserVisible_()`）為「請先至『待列印轉移申請單』列印並更新狀態」或「請聯絡資料更新承辦窗口列印後再操作」。轉移批次同時有無變更與被鎖時兩個附註都列。
+  5. 出借、報廢也接受 `returnDetail`，回傳 `{ ok, message, createdIds, skippedNoChangeIds: [], skippedPrintLockedIds }`；進階批次清單三類皆帶 `returnDetail` 走 `classifyTransferSubmitResult`，被鎖者算失敗並留在清單（`printLockedIds`），toast 附「N 筆尚未列印轉移申請單，已留在清單」。
+  6. 前端：`getUserStateData` 每筆帶 `printPending`（不論開關）；`$store.app.isPrintLocked(asset)` = 開關 ∧ `printPending`（純函式在 `<print-lock-logic>` 區段）。被鎖財產的轉移／出借／報廢鈕停用並以 title 顯示說明、不可勾選（批次動作排除並提示筆數）、開啟彈窗前 toast 擋下；狀態旁顯示「待列印」標籤（具名 CSS `.print-lock-badge`／`.print-lock-disabled`），僅開關開啟時；不加篩選。`?ui=legacy` 不改，靠後端擋。
+- 連帶（Q 欄語意調整，讓審核中／拒絕／取消後清單與鎖定一致）：需接收的轉移申請時不再清空 Q、R、S；改於 `processBatchApproval` 審核通過時寫 Q 並清空 R、S；`processBatchRejection` 不再清空 Q。純地點轉移與實驗組自動接收維持送出時清空 R。原本審核中與拒絕／取消後 R 空白，上一筆已列印的已完成紀錄會重複出現在待列印清單。
+- 工具：GAS 編輯器執行 `previewPrintLockOrphans()`（需管理員，只列不改），列出「被鎖但不在待列印清單」（Q 有值、R≠V 但無已完成且有審核時間的紀錄，如手填 Q、舊資料）與「在清單但不會鎖」（有已完成紀錄、R≠V 但 Q 空白，如過去被拒絕／取消；部署前送出、仍轉移中者審核後自然一致）。
+- 上線：`clasp push` → 執行 `previewPrintLockOrphans()` 由管理員補 V 或重新列印 → 承辦窗口清一輪待列印清單 → 設定頁開啟開關（一開，清單上的財產立即鎖定）→ 一般使用者與管理員各驗：轉移後鎖定 → 列印並更新狀態 → 解鎖。
+- 驗證：`node scripts/test_transfer_print_lock.mjs`、`node scripts/test_transfer_print_lock_transfer.mjs`、`node scripts/test_transfer_print_lock_lend_scrap.mjs`、`node scripts/test_transfer_print_lock_state.mjs`、`node scripts/test_transfer_print_lock_orphans.mjs`、`node scripts/test_transfer_print_lock_browser.mjs`（無頭 Chrome 真實 Alpine：按鈕停用、標籤、不可勾選、無 Alpine 警告）。規格：`docs/superpowers/specs/2026-11-27-transfer-print-lock-design.md`。檔案：`transfer_print_lock.js`、`code.js`、`alpine_store.html`、`alpine_views.html`、`alpine_inventory_script.html`、`alpine_inventory_modals.html`、`alpine_model_setting.html`、`operation_manual_srcdoc.html`、`scripts/test_transfer_print_lock*.mjs`。
+
 ### 2026-11-27 轉移財產彈窗：一般轉移移到最下方且不預選，駐站選項改名
 - 需求：「一般轉移」原本是預設選項且排第一，但使用頻率最低；因為預選，一打開就看到「變更地點／保管人／使用人」三個勾選，容易混淆誤觸。
 - 規則（單筆 `quickTransferModal`、批次 `batchTransferModal` 一致）：

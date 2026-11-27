@@ -101,3 +101,38 @@ function buildPrintLockMismatch_(assets, logRows, cols) {
   });
   return { lockedNotListed: lockedNotListed, listedNotLocked: listedNotLocked };
 }
+
+/**
+ * 開啟鎖定開關前的檢查工具（GAS 編輯器執行，需管理員；只列不改）
+ * 列出兩類「鎖定」與「待列印清單」對不上的財產，由管理員決定補 V 或重新列印：
+ * 1. 被鎖但不在清單：總表 Q 欄（接收時間）有值、R 欄 ≠ V，但轉移申請紀錄沒有「已完成」且有審核時間的紀錄
+ *    （例如手動填了 Q 欄、舊資料、紀錄被刪或編號不符）。開關開啟後會被鎖，卻無法從待列印清單列印解鎖。
+ * 2. 在清單但不會鎖：有已完成紀錄、R 欄 ≠ V，但 Q 欄空白（例如過去轉移被拒絕／取消時清掉了 Q 欄）。
+ *    部署前已送出、目前仍「轉移中」的財產也可能列在這類，審核通過時會寫入 Q 欄，自然恢復一致，不必處理。
+ * @return {{lockedNotListed: object[], listedNotLocked: object[]}}
+ */
+function previewPrintLockOrphans() {
+  if (!checkAdminPermissions()) {
+    throw new Error('權限不足：僅管理員可執行 previewPrintLockOrphans');
+  }
+  const sheet = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName(APPLICATION_LOG_SHEET_NAME);
+  const logRows = sheet ? sheet.getDataRange().getValues().slice(1) : [];
+  const result = buildPrintLockMismatch_(getAllAssets(), logRows, {
+    assetId: AL_ASSET_ID_COLUMN_INDEX,
+    status: AL_STATUS_COLUMN_INDEX,
+    reviewTime: AL_REVIEW_TIME_COLUMN_INDEX
+  });
+
+  const logList = (title, list) => {
+    Logger.log(`${title}：${list.length} 筆`);
+    if (list.length === 0) return;
+    Logger.log('編號｜名稱｜類別｜狀態｜接收時間｜R 欄');
+    list.forEach(a => {
+      Logger.log([a.assetId, a.assetName, a.assetCategory, a.assetStatus, a.transferTime, a.isUploaded]
+        .map(printLockText_).join('｜'));
+    });
+  };
+  logList('1. 被鎖但不在待列印清單', result.lockedNotListed);
+  logList('2. 在待列印清單但不會被鎖', result.listedNotLocked);
+  return result;
+}
