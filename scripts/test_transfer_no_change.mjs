@@ -96,6 +96,7 @@ function runScenario({ assets, formData, admin = true, props = {} }) {
   vm.runInContext(constSrc, ctx);
   vm.runInContext(read('transfer_no_change.js'), ctx);
   vm.runInContext(read('transfer_applicant_label.js'), ctx);
+  vm.runInContext(read('transfer_print_lock.js'), ctx);
   vm.runInContext(fnSrc, ctx);
   // findAssetLocation → getValues → mapRowToAssetObject：以最近一次查詢的資產回傳
   const origFind = ctx.findAssetLocation;

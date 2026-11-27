@@ -1802,6 +1802,7 @@ function processBatchTransferApplication(formData) {
   const returnDetail = !!(formData && formData.returnDetail);
   const createdIds = [];
   const skippedNoChangeIds = []; // 保管人、使用人、地點皆與目前相同而略過（所有模式）
+  const skippedPrintLockedIds = []; // 轉移單未列印而略過（transfer_print_lock.js）
   try {
     const {
       assetIds,
@@ -1980,6 +1981,7 @@ function processBatchTransferApplication(formData) {
     // 實驗組成員判定（惰性：只有 AE＝實驗組 且非實驗組轉移時才讀轉移紀錄，spec 2026-10-02）
     const isLabMemberLazy = makeLazyLabMemberChecker_();
     const unauthorizedAssets = []; // 🛡️ 安全性修復：收集無權限的資產
+    const printLockEnabled = isTransferPrintLockEnabled_(); // 轉移單未列印鎖定開關（迴圈外讀一次）
 
     assetIds.forEach(assetId => {
       const location = findAssetLocation(assetId);
@@ -2000,6 +2002,12 @@ function processBatchTransferApplication(formData) {
             Logger.log(`🛡️ 權限拒絕：${applicantEmail} 無權轉移資產 ${assetId}`);
             return; // 跳過此資產
           }
+        }
+
+        // 轉移單未列印（Q 有值且 R≠V）→ 略過；管理員不例外
+        if (printLockEnabled && isAssetPrintPending_(asset)) {
+          skippedPrintLockedIds.push(assetId);
+          return;
         }
 
         if (asset.assetStatus === '在庫') {
@@ -2134,9 +2142,7 @@ function processBatchTransferApplication(formData) {
           if (needsApproval) {
             location.sheet.getRange(location.rowIndex, indicesToUpdate.ASSET_STATUS).setValue("轉移中");
             location.sheet.getRange(location.rowIndex, indicesToUpdate.APPLICATION_TIME).setValue(now);
-            location.sheet.getRange(location.rowIndex, indicesToUpdate.IS_UPLOADED).setValue('');
-            location.sheet.getRange(location.rowIndex, indicesToUpdate.UPLOAD_TIME).setValue('');
-            location.sheet.getRange(location.rowIndex, indicesToUpdate.TRANSFER_TIME).setValue('');
+            // Q／R／S 改於審核通過時寫入與清空（processBatchApproval），審核中與拒絕後維持原值
           } else {
             if (isLabCommonAutoApprove) {
               location.sheet.getRange(location.rowIndex, indicesToUpdate.LOCATION).setValue(finalNewLocation);
@@ -2209,6 +2215,11 @@ function processBatchTransferApplication(formData) {
       }
     });
 
+    if (createdApplications.length === 0 && skippedPrintLockedIds.length > 0 &&
+        skippedPrintLockedIds.length + skippedNoChangeIds.length === assetIds.length) {
+      throw new Error(printLockMessage_(isAdmin || isPrintTodoUserVisible_()) +
+                      formatPrintLockSkipNote_(skippedPrintLockedIds) + formatNoChangeSkipNote_(skippedNoChangeIds));
+    }
     if (createdApplications.length === 0 && skippedNoChangeIds.length > 0 && skippedNoChangeIds.length === assetIds.length) {
       throw new Error("所有勾選的財產都沒有實際變更（保管人、使用人、地點皆與目前相同），未送出申請。" +
                       formatNoChangeSkipNote_(skippedNoChangeIds));
@@ -2476,9 +2487,10 @@ function processBatchTransferApplication(formData) {
       }
     }
 
-    resultMessage = (resultMessage || `成功處理 ${createdApplications.length} 筆財產！`) + formatNoChangeSkipNote_(skippedNoChangeIds);
+    resultMessage = (resultMessage || `成功處理 ${createdApplications.length} 筆財產！`) + formatNoChangeSkipNote_(skippedNoChangeIds) +
+      formatPrintLockSkipNote_(skippedPrintLockedIds);
     if (returnDetail) {
-      return { ok: true, message: resultMessage, createdIds: createdIds, skippedNoChangeIds: skippedNoChangeIds };
+      return { ok: true, message: resultMessage, createdIds: createdIds, skippedNoChangeIds: skippedNoChangeIds, skippedPrintLockedIds: skippedPrintLockedIds };
     }
     return resultMessage;
 
@@ -2486,7 +2498,7 @@ function processBatchTransferApplication(formData) {
     Logger.log("高效能批次申請失敗: " + e.message + " at " + e.stack);
     if (returnDetail) {
       // createdIds 只含紀錄已寫入者（寫入後的通知階段拋錯時不為空），清單據此移除、避免重複申請
-      return { ok: false, message: "申請失敗：" + e.message, createdIds: createdIds, skippedNoChangeIds: skippedNoChangeIds };
+      return { ok: false, message: "申請失敗：" + e.message, createdIds: createdIds, skippedNoChangeIds: skippedNoChangeIds, skippedPrintLockedIds: skippedPrintLockedIds };
     }
     return "申請失敗：" + e.message;
   }
@@ -2684,6 +2696,9 @@ function processBatchApproval(appIds) {
           location.sheet.getRange(location.rowIndex, indices.LOCATION).setValue(newLocation);
           location.sheet.getRange(location.rowIndex, indices.ASSET_STATUS).setValue("在庫");
           location.sheet.getRange(location.rowIndex, indices.TRANSFER_TIME).setValue(now);
+          // 接收後進入待列印清單：清空上傳狀態（原於申請時清空，spec 2026-11-27-transfer-print-lock）
+          location.sheet.getRange(location.rowIndex, indices.IS_UPLOADED).setValue('');
+          location.sheet.getRange(location.rowIndex, indices.UPLOAD_TIME).setValue('');
 
           // ✨ 新增：更新保管人姓名和Email
           const newKeeperEmail = appDetails.row[AL_NEW_LEADER_EMAIL_COLUMN_INDEX - 1];
@@ -2997,7 +3012,7 @@ function processBatchRejection(appIds) {
         const indices = location.sheetName === PROPERTY_MASTER_SHEET_NAME ? PROPERTY_COLUMN_INDICES : ITEM_COLUMN_INDICES;
         location.sheet.getRange(location.rowIndex, indices.ASSET_STATUS).setValue("在庫");
         location.sheet.getRange(location.rowIndex, indices.APPLICATION_TIME).setValue('');
-        location.sheet.getRange(location.rowIndex, indices.TRANSFER_TIME).setValue('');
+        // 申請時已不清空 Q 欄，拒絕時維持原值
       }
 
       const appRowIndex = appDetails.index;
