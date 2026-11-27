@@ -162,4 +162,12 @@ const locForm = ids => ({ assetIds: ids, newLocation: '園區B2', returnDetail: 
   ok('T10 拒絕：不再清空 Q 欄', !src.includes('TRANSFER_TIME).setValue(\'\')'));
 }
 
+{
+  // 混合原因：P1 被鎖（本人）、P2 無權限 → 不再落到籠統的「處理失敗」，改為鎖定訊息並附權限不足筆數
+  const own = { leaderEmail: 'me@x.com', userEmail: 'me@x.com' };
+  const r = runScenario({ assets: [locked('P1', own), asset('P2')], formData: locForm(['P1', 'P2']), props: LOCK_ON, admin: false, me: 'me@x.com' });
+  ok('T11 被鎖＋無權限：鎖定訊息開頭', r.result.ok === false && r.result.message.indexOf('申請失敗：此財產的轉移申請單尚未列印') === 0);
+  ok('T11 附被鎖與權限不足筆數', r.result.message.includes('（尚未列印轉移申請單，已略過 1 筆：P1）') && r.result.message.includes('（注意：1 筆財產因權限不足已跳過）'));
+}
+
 console.log(`✅ 轉移單未列印鎖定（轉移）：${passed} 項通過`);

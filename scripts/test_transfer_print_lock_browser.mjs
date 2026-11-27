@@ -148,9 +148,12 @@ async function run() {
     selAll.click(); await wait(30);
     r.deselectAll = S0().selectedAssetIds.slice();
     // 一般使用者且待列印卡片不可見 → 聯絡承辦窗口措辭
+    // 管理員切使用者視角 → 仍為請先列印（與後端 isAdmin 一致）
     S0().viewMode = 'user'; await wait(30);
+    r.adminUserViewTitle = snap('L1').desk[0].title;
+    S0().isAdmin = false; await wait(30);
     r.userTitle = snap('L1').desk[0].title;
-    S0().viewMode = 'admin'; await wait(30);
+    S0().isAdmin = true; S0().viewMode = 'admin'; await wait(30);
     // 開關關閉：標籤隱藏、按鈕可按、可勾選
     S0().applyTransferPrintLockEnabled(false); await wait(30);
     r.off = snap('L1');
@@ -190,7 +193,8 @@ const allLocked = list => list.every(b => b && b.disabled && b.cls && b.title ==
 ok(allLocked(r.onLocked.desk) && allLocked(r.onLocked.card), 'W1 開關開：被鎖列桌面／卡片的轉移、出借、報廢鈕停用、套 .print-lock-disabled、title 為說明');
 ok(r.clickLocked.modal === null && r.handlerLocked.modal === null && r.handlerLocked.toast && r.handlerLocked.toast[0] === SELF && r.handlerLocked.toast[1] === 'warning',
   'W1b 管理員也不例外：點停用鈕無動作、直接呼叫 handler 以 toast 擋下');
-ok(r.userTitle === CONTACT, 'W1c 一般使用者視角措辭為聯絡承辦窗口');
+ok(r.userTitle === CONTACT, 'W1c 一般使用者措辭為聯絡承辦窗口');
+ok(r.adminUserViewTitle === SELF, 'W1d 管理員在使用者視角仍為請先列印');
 ok(!r.onLocked.deskCheckbox && !r.onLocked.cardCheckbox, 'W2 被鎖列無勾選框');
 ok(JSON.stringify(r.selectAll) === '["N1"]' && JSON.stringify(r.deselectAll) === '[]', 'W2b 全選不含被鎖列、取消全選清空');
 ok(r.onLocked.deskBadge && r.onLocked.deskBadge.shown && r.onLocked.deskBadge.text === '待列印' && r.onLocked.cardBadge && r.onLocked.cardBadge.shown,

@@ -43,6 +43,13 @@ function formatPrintLockSkipNote_(assetIds) {
 }
 
 /** 鎖定說明：canPrintSelf = 管理員或「待列印卡片可見」開啟 */
+/**
+ * 權限不足略過附註（與既有成功訊息「（注意：N 筆財產因權限不足已跳過）」同字樣）；0 筆回空字串
+ */
+function formatUnauthorizedSkipNote_(count) {
+  return count > 0 ? `（注意：${count} 筆財產因權限不足已跳過）` : '';
+}
+
 function printLockMessage_(canPrintSelf) {
   return canPrintSelf
     ? '此財產的轉移申請單尚未列印，請先至『待列印轉移申請單』列印並更新狀態'

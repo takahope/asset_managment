@@ -2218,10 +2218,11 @@ function processBatchTransferApplication(formData) {
       }
     });
 
-    if (createdApplications.length === 0 && skippedPrintLockedIds.length > 0 &&
-        skippedPrintLockedIds.length + skippedNoChangeIds.length === assetIds.length) {
+    // 全部未建立且有被鎖者：優先提示先列印，並附各原因略過筆數（被鎖／無變更／權限不足）
+    if (createdApplications.length === 0 && skippedPrintLockedIds.length > 0) {
       throw new Error(printLockMessage_(isAdmin || isPrintTodoUserVisible_()) +
-                      formatPrintLockSkipNote_(skippedPrintLockedIds) + formatNoChangeSkipNote_(skippedNoChangeIds));
+                      formatPrintLockSkipNote_(skippedPrintLockedIds) + formatNoChangeSkipNote_(skippedNoChangeIds) +
+                      formatUnauthorizedSkipNote_(unauthorizedAssets.length));
     }
     if (createdApplications.length === 0 && skippedNoChangeIds.length > 0 && skippedNoChangeIds.length === assetIds.length) {
       throw new Error("所有勾選的財產都沒有實際變更（保管人、使用人、地點皆與目前相同），未送出申請。" +
@@ -3858,7 +3859,8 @@ function processBatchLending(formData) {
     // 全部未處理且有被鎖者：優先提示先列印轉移申請單
     if (successCount === 0 && skippedPrintLockedIds.length > 0) {
       const canPrintSelf = isAdmin || isPrintTodoUserVisible_();
-      throw new Error(printLockMessage_(canPrintSelf) + formatPrintLockSkipNote_(skippedPrintLockedIds));
+      throw new Error(printLockMessage_(canPrintSelf) + formatPrintLockSkipNote_(skippedPrintLockedIds) +
+                      formatUnauthorizedSkipNote_(unauthorizedAssets.length));
     }
 
     // 🛡️ 安全性修復：如果有無權限的資產，處理錯誤
@@ -4854,7 +4856,8 @@ function processBatchScrapping(formData) {
 
     // 全部未處理且有被鎖者：優先提示先列印轉移申請單
     if (successCount === 0 && skippedPrintLockedIds.length > 0) {
-      throw new Error(printLockMessage_(canPrintSelf) + formatPrintLockSkipNote_(skippedPrintLockedIds));
+      throw new Error(printLockMessage_(canPrintSelf) + formatPrintLockSkipNote_(skippedPrintLockedIds) +
+                      formatUnauthorizedSkipNote_(unauthorizedAssets.length));
     }
 
     // 🛡️ 安全性修復：如果有無權限的資產，處理錯誤

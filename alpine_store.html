@@ -218,7 +218,7 @@
     function isPrintLockedAsset(enabled, asset) {
         return !!enabled && !!asset && asset.printPending === true;
     }
-    // 未鎖回 ''；canPrintSelf（可自行列印：$store.app.canSeePrintTodo）決定措辭
+    // 未鎖回 ''；canPrintSelf（可自行列印：isAdmin 帳號 或 待列印卡片可見開關，與後端相同，不看使用者視角）決定措辭
     function printLockReason(enabled, asset, canPrintSelf) {
         if (!isPrintLockedAsset(enabled, asset)) return '';
         return canPrintSelf ? PRINT_LOCK_REASON_SELF : PRINT_LOCK_REASON_CONTACT;
@@ -557,7 +557,7 @@
                 return AppShared.isPrintLockedAsset(this.transferPrintLockEnabled, asset);
             },
             printLockReason: function (asset) {
-                return AppShared.printLockReason(this.transferPrintLockEnabled, asset, this.canSeePrintTodo);
+                return AppShared.printLockReason(this.transferPrintLockEnabled, asset, this.isAdmin || !!this.printTodoUserVisible);
             },
             get isAdvancedMode() {
                 return this.cartSnapshot.mode === 'ADVANCED';

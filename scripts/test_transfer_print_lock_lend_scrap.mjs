@@ -151,4 +151,15 @@ const detail = r => ({ ok: r.ok, createdIds: r.createdIds, skippedNoChangeIds: r
   ok('B5 出借無權限且被鎖 → 權限不足', lend.startsWith('申請出借失敗：權限不足'));
 }
 
+// ---------- 混合原因：P1 被鎖、P2 無權限 → 鎖定訊息附權限不足筆數 ----------
+{
+  const assets = makeAssets();
+  assets[1].leaderEmail = 'other@x.com';
+  const tail = '（尚未列印轉移申請單，已略過 1 筆：P1）（注意：1 筆財產因權限不足已跳過）';
+  const lend = run('processBatchLending', { formData: lendForm(), props: ON, assets }).result;
+  check('B6 出借被鎖＋無權限', lend, '申請出借失敗：此財產的轉移申請單尚未列印，請聯絡資料更新承辦窗口列印後再操作' + tail);
+  const scrap = run('processBatchScrapping', { formData: scrapForm(), props: ON, assets }).result;
+  check('S6 報廢被鎖＋無權限', scrap, '申請報廢失敗：此財產的轉移申請單尚未列印，請聯絡資料更新承辦窗口列印後再操作' + tail);
+}
+
 console.log(`test_transfer_print_lock_lend_scrap: ${passed} 項通過`);

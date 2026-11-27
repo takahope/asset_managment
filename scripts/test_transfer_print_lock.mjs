@@ -167,10 +167,12 @@ function makeStore(over) {
   check('F6 applyTransferPrintLockEnabled(true) 後立即鎖（不需重載）', [st.transferPrintLockEnabled, st.isPrintLocked(locked), st.isPrintLocked({ printPending: false })], [true, true, false]);
   check('F6b 管理員視角措辭', st.printLockReason(locked), MSG_SELF);
   st.isAdminView = false;
+  check('F6e 管理員切使用者視角仍為請先列印（與後端 isAdmin 一致）', st.printLockReason(locked), MSG_SELF);
+  st.isAdmin = false;
   check('F6c 一般使用者且待列印卡片不可見措辭', st.printLockReason(locked), MSG_CONTACT);
   st.printTodoUserVisible = true;
   check('F6d 待列印卡片開放給一般使用者措辭', st.printLockReason(locked), MSG_SELF);
-  st.isAdminView = true;
+  st.printTodoUserVisible = false; st.isAdmin = true; st.isAdminView = true;
 
   st.handleOpenTransferModal(locked); st.handleOpenLendingModal(locked); st.handleOpenScrapModal(locked);
   check('F5b 三個 handleOpen*Modal 被鎖時 toast 擋下、不開彈窗', [st.quickActionModalType || null, st.toasts.map(t => t[1])], [null, ['warning', 'warning', 'warning']]);
