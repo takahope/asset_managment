@@ -96,6 +96,7 @@ function runScenario({ assets, formData, admin = true, props = {} }) {
   vm.runInContext(constSrc, ctx);
   vm.runInContext(read('transfer_no_change.js'), ctx);
   vm.runInContext(read('transfer_applicant_label.js'), ctx);
+  vm.runInContext(read('transfer_print_lock.js'), ctx);
   vm.runInContext(fnSrc, ctx);
   // findAssetLocation → getValues → mapRowToAssetObject：以最近一次查詢的資產回傳
   const origFind = ctx.findAssetLocation;
@@ -164,16 +165,17 @@ vm.createContext(fctx);
 vm.runInContext(block[0], fctx);
 const cls = (res, ids) => fctx.classifyTransferSubmitResult(res, ids);
 check('C1 詳細回傳：成功／略過／失敗（權限不足等其餘）',
-  cls({ ok: true, createdIds: ['B1'], skippedNoChangeIds: ['A1'] }, ['A1', 'B1', 'C1']), { successIds: ['B1'], skippedIds: ['A1'], failedIds: ['C1'], failureMessage: '' });
+  cls({ ok: true, createdIds: ['B1'], skippedNoChangeIds: ['A1'] }, ['A1', 'B1', 'C1']), { successIds: ['B1'], skippedIds: ['A1'], failedIds: ['C1'], printLockedIds: [], failureMessage: '' });
 check('C2 整批無變更：全部略過（移出清單）、帶失敗訊息',
-  cls({ ok: false, message: '申請失敗：x', createdIds: [], skippedNoChangeIds: ['A1'] }, ['A1']), { successIds: [], skippedIds: ['A1'], failedIds: [], failureMessage: '申請失敗：x' });
+  cls({ ok: false, message: '申請失敗：x', createdIds: [], skippedNoChangeIds: ['A1'] }, ['A1']), { successIds: [], skippedIds: ['A1'], failedIds: [], printLockedIds: [], failureMessage: '申請失敗：x' });
 check('C3 舊格式「申請失敗」字串：整組失敗（修正原本被算成功）', cls('申請失敗：權限不足', ['A1', 'B1']).failedIds, ['A1', 'B1']);
 check('C4 其他回傳：整組成功', cls('成功處理 2 筆財產！', ['A1', 'B1']).successIds, ['A1', 'B1']);
 check('C5 提示文字', fctx.formatSkippedNoChange(['A1', 'A2']), '無實際變更已略過 2 筆（A1、A2）');
 
 // ---------- 4. 繫結 ----------
-ok('M1 清單送出轉移時帶 returnDetail', store.includes("if (isTransfer) formData.returnDetail = true;"));
+// 2026-11-27 起轉移、出借、報廢皆帶 returnDetail 並經分類器（transfer-print-lock）
+ok('M1 清單送出時帶 returnDetail', store.includes('formData.returnDetail = true;'));
 ok('M2 略過者移出清單', store.includes('var removeIds = successIds.concat(skippedIds);'));
-ok('M3 出借、報廢維持有回應即成功', store.includes("{ successIds: group.assetIds, skippedIds: [], failedIds: [], failureMessage: '' }"));
+ok('M3 送出結果一律經分類器', store.includes('var outcome = AppShared.classifyTransferSubmitResult(result, group.assetIds);'));
 
 console.log(`✅ 轉移無實際變更略過：${passed} 項通過`);

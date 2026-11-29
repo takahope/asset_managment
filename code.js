@@ -208,7 +208,7 @@ const USERSTATE_ASSET_DTO_FIELDS = [
   'leader', 'leaderEmail', 'userEmail', 'location', 'status',
   'category', 'group', 'userName', 'sourceSheet', 'useLife',
   'purchaseDate', 'isItAsset', 'isActuallyComputer', 'isIsoScope', 'ismsAssetId', 'propertyCategory',
-  'canTransfer', 'canLend', 'canScrap', 'canOperate'
+  'canTransfer', 'canLend', 'canScrap', 'canOperate', 'printPending'
 ];
 
 // 行動駐站清單（出借「借出後放置地點」下拉選單擴充來源）工作表欄位索引
@@ -1293,7 +1293,8 @@ function getUserStateData(forceUserScope, options) {
       canTransfer: canTransfer,
       canLend: canLend,
       canScrap: canScrap,
-      canOperate: canOperate
+      canOperate: canOperate,
+      printPending: isAssetPrintPending_(asset) // 待列印轉移申請單（不論鎖定開關，前端依開關判斷）
     };
     if (!skipDisplayDate) {
       record.purchaseDateDisplay = formatUserStateDateDisplay_(asset.purchaseDate, scriptTimeZone);
@@ -1364,6 +1365,7 @@ function getUserStateCore(forceUserScope) {
       userState:         userState,
       inventoryEnabled:  isInventoryFeatureEnabled(), // 廉價旗標，前端需先知道以決定是否顯示盤點
       printTodoUserVisible: isPrintTodoUserVisible_(), // 待列印卡片是否對一般使用者開放
+      transferPrintLockEnabled: isTransferPrintLockEnabled_(), // 轉移單未列印鎖定開關
       locationErrorMode: getLocationErrorMode_(),      // ✨ 位置有誤執行模式（immediate/queue），前端按鈕分流用
       userEmailNotifyEnabled: isUserEmailEnabled(),    // ✨ 一般使用者郵件通知開關狀態
       timings:           timings
@@ -1442,6 +1444,7 @@ function getUserStateBundle(forceUserScope) {
       userState:        userState,
       inventoryEnabled: isInventoryFeatureEnabled(),
       printTodoUserVisible: isPrintTodoUserVisible_(),
+      transferPrintLockEnabled: isTransferPrintLockEnabled_(),
       inventory:        secondary.inventory,
       transferCount:    secondary.transferCount,
       transfer:         secondary.transfer,
@@ -1802,6 +1805,7 @@ function processBatchTransferApplication(formData) {
   const returnDetail = !!(formData && formData.returnDetail);
   const createdIds = [];
   const skippedNoChangeIds = []; // 保管人、使用人、地點皆與目前相同而略過（所有模式）
+  const skippedPrintLockedIds = []; // 轉移單未列印而略過（transfer_print_lock.js）
   try {
     const {
       assetIds,
@@ -1980,6 +1984,7 @@ function processBatchTransferApplication(formData) {
     // 實驗組成員判定（惰性：只有 AE＝實驗組 且非實驗組轉移時才讀轉移紀錄，spec 2026-10-02）
     const isLabMemberLazy = makeLazyLabMemberChecker_();
     const unauthorizedAssets = []; // 🛡️ 安全性修復：收集無權限的資產
+    const printLockEnabled = isTransferPrintLockEnabled_(); // 轉移單未列印鎖定開關（迴圈外讀一次）
 
     assetIds.forEach(assetId => {
       const location = findAssetLocation(assetId);
@@ -2000,6 +2005,12 @@ function processBatchTransferApplication(formData) {
             Logger.log(`🛡️ 權限拒絕：${applicantEmail} 無權轉移資產 ${assetId}`);
             return; // 跳過此資產
           }
+        }
+
+        // 轉移單未列印（Q 有值且 R≠V）→ 略過；管理員不例外
+        if (printLockEnabled && isAssetPrintPending_(asset)) {
+          skippedPrintLockedIds.push(assetId);
+          return;
         }
 
         if (asset.assetStatus === '在庫') {
@@ -2134,9 +2145,7 @@ function processBatchTransferApplication(formData) {
           if (needsApproval) {
             location.sheet.getRange(location.rowIndex, indicesToUpdate.ASSET_STATUS).setValue("轉移中");
             location.sheet.getRange(location.rowIndex, indicesToUpdate.APPLICATION_TIME).setValue(now);
-            location.sheet.getRange(location.rowIndex, indicesToUpdate.IS_UPLOADED).setValue('');
-            location.sheet.getRange(location.rowIndex, indicesToUpdate.UPLOAD_TIME).setValue('');
-            location.sheet.getRange(location.rowIndex, indicesToUpdate.TRANSFER_TIME).setValue('');
+            // Q／R／S 改於審核通過時寫入與清空（processBatchApproval），審核中與拒絕後維持原值
           } else {
             if (isLabCommonAutoApprove) {
               location.sheet.getRange(location.rowIndex, indicesToUpdate.LOCATION).setValue(finalNewLocation);
@@ -2209,6 +2218,12 @@ function processBatchTransferApplication(formData) {
       }
     });
 
+    // 全部未建立且有被鎖者：優先提示先列印，並附各原因略過筆數（被鎖／無變更／權限不足）
+    if (createdApplications.length === 0 && skippedPrintLockedIds.length > 0) {
+      throw new Error(printLockMessage_(isAdmin || isPrintTodoUserVisible_()) +
+                      formatPrintLockSkipNote_(skippedPrintLockedIds) + formatNoChangeSkipNote_(skippedNoChangeIds) +
+                      formatUnauthorizedSkipNote_(unauthorizedAssets.length));
+    }
     if (createdApplications.length === 0 && skippedNoChangeIds.length > 0 && skippedNoChangeIds.length === assetIds.length) {
       throw new Error("所有勾選的財產都沒有實際變更（保管人、使用人、地點皆與目前相同），未送出申請。" +
                       formatNoChangeSkipNote_(skippedNoChangeIds));
@@ -2476,9 +2491,10 @@ function processBatchTransferApplication(formData) {
       }
     }
 
-    resultMessage = (resultMessage || `成功處理 ${createdApplications.length} 筆財產！`) + formatNoChangeSkipNote_(skippedNoChangeIds);
+    resultMessage = (resultMessage || `成功處理 ${createdApplications.length} 筆財產！`) + formatNoChangeSkipNote_(skippedNoChangeIds) +
+      formatPrintLockSkipNote_(skippedPrintLockedIds);
     if (returnDetail) {
-      return { ok: true, message: resultMessage, createdIds: createdIds, skippedNoChangeIds: skippedNoChangeIds };
+      return { ok: true, message: resultMessage, createdIds: createdIds, skippedNoChangeIds: skippedNoChangeIds, skippedPrintLockedIds: skippedPrintLockedIds };
     }
     return resultMessage;
 
@@ -2486,7 +2502,7 @@ function processBatchTransferApplication(formData) {
     Logger.log("高效能批次申請失敗: " + e.message + " at " + e.stack);
     if (returnDetail) {
       // createdIds 只含紀錄已寫入者（寫入後的通知階段拋錯時不為空），清單據此移除、避免重複申請
-      return { ok: false, message: "申請失敗：" + e.message, createdIds: createdIds, skippedNoChangeIds: skippedNoChangeIds };
+      return { ok: false, message: "申請失敗：" + e.message, createdIds: createdIds, skippedNoChangeIds: skippedNoChangeIds, skippedPrintLockedIds: skippedPrintLockedIds };
     }
     return "申請失敗：" + e.message;
   }
@@ -2684,6 +2700,9 @@ function processBatchApproval(appIds) {
           location.sheet.getRange(location.rowIndex, indices.LOCATION).setValue(newLocation);
           location.sheet.getRange(location.rowIndex, indices.ASSET_STATUS).setValue("在庫");
           location.sheet.getRange(location.rowIndex, indices.TRANSFER_TIME).setValue(now);
+          // 接收後進入待列印清單：清空上傳狀態（原於申請時清空，spec 2026-11-27-transfer-print-lock）
+          location.sheet.getRange(location.rowIndex, indices.IS_UPLOADED).setValue('');
+          location.sheet.getRange(location.rowIndex, indices.UPLOAD_TIME).setValue('');
 
           // ✨ 新增：更新保管人姓名和Email
           const newKeeperEmail = appDetails.row[AL_NEW_LEADER_EMAIL_COLUMN_INDEX - 1];
@@ -2997,7 +3016,7 @@ function processBatchRejection(appIds) {
         const indices = location.sheetName === PROPERTY_MASTER_SHEET_NAME ? PROPERTY_COLUMN_INDICES : ITEM_COLUMN_INDICES;
         location.sheet.getRange(location.rowIndex, indices.ASSET_STATUS).setValue("在庫");
         location.sheet.getRange(location.rowIndex, indices.APPLICATION_TIME).setValue('');
-        location.sheet.getRange(location.rowIndex, indices.TRANSFER_TIME).setValue('');
+        // 申請時已不清空 Q 欄，拒絕時維持原值
       }
 
       const appRowIndex = appDetails.index;
@@ -3750,6 +3769,10 @@ function getLendingData() {
  * [供 lending.html 呼叫] 處理批次的財產出借申請
  */
 function processBatchLending(formData) {
+  // returnDetail：進階批次清單需逐筆分類結果（spec 2026-11-27-transfer-print-lock）
+  const returnDetail = !!(formData && formData.returnDetail);
+  const createdIds = [];
+  const skippedPrintLockedIds = []; // 轉移申請單尚未列印而略過
   try {
     const { assetIds, borrowerName, returnDate, reason, lendingLocation, borrowerType, contactPhone } = formData;
     const normalizedBorrowerType = borrowerType === 'external' ? 'external' : 'internal';
@@ -3780,6 +3803,7 @@ function processBatchLending(formData) {
 
     const now = new Date();
     let successCount = 0;
+    const printLockEnabled = isTransferPrintLockEnabled_();
 
     const groupSettings = getGroupCollaborationSettings_();
     const groupEmailSet = groupSettings.transferLend
@@ -3803,6 +3827,11 @@ function processBatchLending(formData) {
             return; // 跳過此資產
           }
         }
+        // 轉移申請單尚未列印：略過（管理員不例外）
+        if (printLockEnabled && isAssetPrintPending_(asset)) {
+          skippedPrintLockedIds.push(assetId);
+          return;
+        }
       }
 
       if (asset && asset.assetStatus === '在庫') {
@@ -3820,11 +3849,19 @@ function processBatchLending(formData) {
             normalizedBorrowerType, trimmedContactPhone, "", "" // K~N 欄
           ]);
           successCount++;
+          createdIds.push(assetId);
         } else {
           Logger.log(`processBatchLending: 找不到資產 ${assetId}，跳過。`);
         }
       }
     });
+
+    // 全部未處理且有被鎖者：優先提示先列印轉移申請單
+    if (successCount === 0 && skippedPrintLockedIds.length > 0) {
+      const canPrintSelf = isAdmin || isPrintTodoUserVisible_();
+      throw new Error(printLockMessage_(canPrintSelf) + formatPrintLockSkipNote_(skippedPrintLockedIds) +
+                      formatUnauthorizedSkipNote_(unauthorizedAssets.length));
+    }
 
     // 🛡️ 安全性修復：如果有無權限的資產，處理錯誤
     if (unauthorizedAssets.length > 0) {
@@ -3844,15 +3881,21 @@ function processBatchLending(formData) {
       throw new Error("處理失敗，勾選的財產可能已被他人借出或狀態已變更。");
     }
 
-    let resultMessage = `成功為 ${successCount} 筆財產辦理出借！`;
+    let resultMessage = `成功為 ${successCount} 筆財產辦理出借！` + formatPrintLockSkipNote_(skippedPrintLockedIds);
     if (unauthorizedAssets.length > 0) {
       resultMessage += `（注意：${unauthorizedAssets.length} 筆財產因權限不足已跳過）`;
     }
 
+    if (returnDetail) {
+      return { ok: true, message: resultMessage, createdIds: createdIds, skippedNoChangeIds: [], skippedPrintLockedIds: skippedPrintLockedIds };
+    }
     return resultMessage;
 
   } catch (e) {
     Logger.log("批次出借失敗: " + e.message);
+    if (returnDetail) {
+      return { ok: false, message: "申請出借失敗：" + e.message, createdIds: createdIds, skippedNoChangeIds: [], skippedPrintLockedIds: skippedPrintLockedIds };
+    }
     return "申請出借失敗：" + e.message;
   }
 }
@@ -4663,6 +4706,10 @@ function getScrappableAssets() {
  * [供 scrap.html 呼叫] 處理批次的財產報廢申請 (改為"報廢中"狀態)
  */
 function processBatchScrapping(formData) {
+  // returnDetail：進階批次清單需逐筆分類結果（spec 2026-11-27-transfer-print-lock）
+  const returnDetail = !!(formData && formData.returnDetail);
+  const createdIds = [];
+  const skippedPrintLockedIds = []; // 轉移申請單尚未列印而略過
   try {
     const { assetIds, reason, remarks } = formData;
     if (!assetIds || assetIds.length === 0 || !reason) {
@@ -4674,6 +4721,9 @@ function processBatchScrapping(formData) {
     const currentUserEmailLower = currentUserEmail.toLowerCase().trim();
     const isAdmin = checkAdminPermissions();
     const unauthorizedAssets = []; // 🛡️ 收集無權限的資產
+    // 列印由承辦窗口／管理員負責：非管理員改提示由承辦窗口統一列印；「待列印卡片可見」開啟時改回請列印
+    const canPrintSelf = isAdmin || isPrintTodoUserVisible_();
+    const printLockEnabled = isTransferPrintLockEnabled_();
 
     // ✨ 取得同組協同設定與同組成員
     const groupSettings = getGroupCollaborationSettings_();
@@ -4724,6 +4774,12 @@ function processBatchScrapping(formData) {
         unauthorizedAssets.push(assetId);
         Logger.log(`🛡️ 權限拒絕：${currentUserEmail} 無權報廢資產 ${assetId}`);
         return; // 跳過此資產
+      }
+
+      // 轉移申請單尚未列印：略過（管理員不例外）
+      if (printLockEnabled && isAssetPrintPending_(asset)) {
+        skippedPrintLockedIds.push(assetId);
+        return;
       }
 
       if (asset.assetStatus !== '已報廢' && asset.assetStatus !== '報廢中') {
@@ -4791,11 +4847,18 @@ function processBatchScrapping(formData) {
           ]);
 
           successCount++;
+          createdIds.push(assetId);
         } else {
           Logger.log(`processBatchScrapping: 找不到資產 ${assetId}，跳過。`);
         }
       }
     });
+
+    // 全部未處理且有被鎖者：優先提示先列印轉移申請單
+    if (successCount === 0 && skippedPrintLockedIds.length > 0) {
+      throw new Error(printLockMessage_(canPrintSelf) + formatPrintLockSkipNote_(skippedPrintLockedIds) +
+                      formatUnauthorizedSkipNote_(unauthorizedAssets.length));
+    }
 
     // 🛡️ 安全性修復：如果有無權限的資產，處理錯誤
     if (unauthorizedAssets.length > 0) {
@@ -4884,18 +4947,23 @@ function processBatchScrapping(formData) {
       }
     }
 
-    // 列印由承辦窗口／管理員負責：非管理員改提示由承辦窗口統一列印；「待列印卡片可見」開啟時改回請列印
-    const canPrintSelf = isAdmin || isPrintTodoUserVisible_();
     const printNote = canPrintSelf ? '請列印報廢申請單。' : '報廢申請單將由資料更新承辦窗口統一列印。';
-    let resultMessage = `成功為 ${successCount} 筆財產提交報廢申請，${printNote}` + formatRoutedNote_(proxyNotifySummary);
+    let resultMessage = `成功為 ${successCount} 筆財產提交報廢申請，${printNote}` + formatRoutedNote_(proxyNotifySummary)
+      + formatPrintLockSkipNote_(skippedPrintLockedIds);
     if (unauthorizedAssets.length > 0) {
       resultMessage += `（注意：${unauthorizedAssets.length} 筆財產因權限不足已跳過）`;
     }
 
+    if (returnDetail) {
+      return { ok: true, message: resultMessage, createdIds: createdIds, skippedNoChangeIds: [], skippedPrintLockedIds: skippedPrintLockedIds };
+    }
     return resultMessage;
 
   } catch (e) {
     Logger.log("批次報廢申請失敗: " + e.message);
+    if (returnDetail) {
+      return { ok: false, message: "申請報廢失敗：" + e.message, createdIds: createdIds, skippedNoChangeIds: [], skippedPrintLockedIds: skippedPrintLockedIds };
+    }
     return "申請報廢失敗：" + e.message;
   }
 }
@@ -5684,6 +5752,7 @@ function getSystemSettings() {
     inventoryFeatureEnabled: props.getProperty('INVENTORY_FEATURE_ENABLED') !== 'false',
     fabMenuEnabled: props.getProperty('FAB_MENU_ENABLED') !== 'false',
     printTodoUserVisible: isPrintTodoUserVisible_(),
+    transferPrintLockEnabled: isTransferPrintLockEnabled_(),
     locationErrorMode: getLocationErrorMode_(), // ✨ 位置有誤執行模式
     // ✨ 實驗組公用財產設定
     labCommonCustodianEmail: props.getProperty('LAB_COMMON_CUSTODIAN_EMAIL') || '',
@@ -5756,6 +5825,9 @@ function saveSystemSettings(settings) {
   }
   if (s.printTodoUserVisible !== undefined) {
     props.setProperty('PRINT_TODO_USER_VISIBLE', String(!!s.printTodoUserVisible));
+  }
+  if (s.transferPrintLockEnabled !== undefined) {
+    props.setProperty('TRANSFER_PRINT_LOCK_ENABLED', String(!!s.transferPrintLockEnabled));
   }
   if (s.fabMenuEnabled !== undefined) {
     props.setProperty('FAB_MENU_ENABLED', String(!!s.fabMenuEnabled));

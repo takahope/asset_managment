@@ -179,26 +179,30 @@
     } catch (e) { /* ignore */ }
 
     // <cart-submit-result>（進階批次清單送出結果分類，spec 2026-11-27；scripts/test_transfer_no_change.mjs 擷取此段測試）
-    // 轉移 API 帶 returnDetail 時回傳 { ok, message, createdIds, skippedNoChangeIds }：
-    //   已寫入紀錄 → 成功；無實際變更 → 略過（移出清單）；其餘（權限不足、非在庫、查無、整批失敗）→ 失敗（留在清單）
-    // 舊格式字串以「申請失敗」開頭 → 整組失敗；其他回傳（出借、報廢等）→ 整組成功（維持原行為）
+    // 轉移／出借／報廢 API 帶 returnDetail 時回傳 { ok, message, createdIds, skippedNoChangeIds, skippedPrintLockedIds }：
+    //   已寫入紀錄 → 成功；無實際變更 → 略過（移出清單）；其餘（權限不足、非在庫、查無、整批失敗、轉移單未列印）→ 失敗（留在清單）
+    //   printLockedIds：失敗中屬「轉移單未列印」者（failedIds 的子集，供提示筆數）
+    // 舊格式字串以「申請失敗」開頭 → 整組失敗；其他字串回傳 → 整組成功（維持原行為）
     function classifyTransferSubmitResult(result, assetIds) {
         var ids = assetIds || [];
         if (result && typeof result === 'object' && Array.isArray(result.createdIds)) {
-            var created = {}, skipped = {};
+            var created = {}, skipped = {}, locked = {};
             result.createdIds.forEach(function (id) { created[id] = true; });
             (result.skippedNoChangeIds || []).forEach(function (id) { skipped[id] = true; });
+            (result.skippedPrintLockedIds || []).forEach(function (id) { locked[id] = true; });
+            var failedIds = ids.filter(function (id) { return !created[id] && !skipped[id]; });
             return {
                 successIds: ids.filter(function (id) { return created[id]; }),
                 skippedIds: ids.filter(function (id) { return !created[id] && skipped[id]; }),
-                failedIds: ids.filter(function (id) { return !created[id] && !skipped[id]; }),
+                failedIds: failedIds,
+                printLockedIds: failedIds.filter(function (id) { return locked[id]; }),
                 failureMessage: result.ok === false ? String(result.message || '') : ''
             };
         }
         if (typeof result === 'string' && result.indexOf('申請失敗') === 0) {
-            return { successIds: [], skippedIds: [], failedIds: ids.slice(), failureMessage: result };
+            return { successIds: [], skippedIds: [], failedIds: ids.slice(), printLockedIds: [], failureMessage: result };
         }
-        return { successIds: ids.slice(), skippedIds: [], failedIds: [], failureMessage: '' };
+        return { successIds: ids.slice(), skippedIds: [], failedIds: [], printLockedIds: [], failureMessage: '' };
     }
     function formatSkippedNoChange(ids) {
         var list = ids || [];
@@ -206,6 +210,20 @@
         return '無實際變更已略過 ' + list.length + ' 筆（' + shown + '）';
     }
     // </cart-submit-result>
+
+    // <print-lock-logic>（轉移單未列印時鎖定轉移／出借／報廢，spec 2026-11-27-transfer-print-lock；scripts/test_transfer_print_lock.mjs 擷取此段測試）
+    // printPending 由後端 getUserStateData 逐筆提供（不論開關）；鎖定 = 開關開啟 ∧ printPending
+    var PRINT_LOCK_REASON_CONTACT = '此財產的轉移申請單尚未列印，請聯絡資料更新承辦窗口列印後再操作';
+    var PRINT_LOCK_REASON_SELF = '此財產的轉移申請單尚未列印，請先至『待列印轉移申請單』列印並更新狀態';
+    function isPrintLockedAsset(enabled, asset) {
+        return !!enabled && !!asset && asset.printPending === true;
+    }
+    // 未鎖回 ''；canPrintSelf（可自行列印：isAdmin 帳號 或 待列印卡片可見開關，與後端相同，不看使用者視角）決定措辭
+    function printLockReason(enabled, asset, canPrintSelf) {
+        if (!isPrintLockedAsset(enabled, asset)) return '';
+        return canPrintSelf ? PRINT_LOCK_REASON_SELF : PRINT_LOCK_REASON_CONTACT;
+    }
+    // </print-lock-logic>
 
     /* ============ E. 共用命名空間(供 alpine_views 等 partial 取用) ============ */
     window.AppShared = {
@@ -232,7 +250,9 @@
         ensureArray: ensureArray,
         filterSelectOptions: filterSelectOptions,
         classifyTransferSubmitResult: classifyTransferSubmitResult,
-        formatSkippedNoChange: formatSkippedNoChange
+        formatSkippedNoChange: formatSkippedNoChange,
+        isPrintLockedAsset: isPrintLockedAsset,
+        printLockReason: printLockReason
     };
 
     /* ============ E2. 可搜尋單選下拉(轉移彈窗用;外觀比照主頁篩選區下拉) ============ */
@@ -481,6 +501,7 @@
             showModelSettingModal: false,
             inventoryFeatureEnabled: true,
             printTodoUserVisible: false, // 待列印卡片是否對一般使用者開放（設定「待列印卡片可見」，spec 2026-11-27）
+            transferPrintLockEnabled: false, // 轉移單未列印時鎖定轉移／出借／報廢（spec 2026-11-27-transfer-print-lock）
             userEmailNotifyEnabled: true,     // ✨ 開機由 core.userEmailNotifyEnabled 覆寫
             locationErrorMode: 'immediate',   // ✨ 開機由 core.locationErrorMode 覆寫
             locationErrorCount: 0,            // ✨ 待確認財產卡片計數
@@ -530,6 +551,13 @@
             // 待列印卡片／列印按鈕是否可見：管理員視角，或設定開放給一般使用者（spec 2026-11-27）
             get canSeePrintTodo() {
                 return this.isAdminView || !!this.printTodoUserVisible;
+            },
+            // 轉移單未列印鎖定（管理員不例外；只擋轉移／出借／報廢）
+            isPrintLocked: function (asset) {
+                return AppShared.isPrintLockedAsset(this.transferPrintLockEnabled, asset);
+            },
+            printLockReason: function (asset) {
+                return AppShared.printLockReason(this.transferPrintLockEnabled, asset, this.isAdmin || !!this.printTodoUserVisible);
             },
             get isAdvancedMode() {
                 return this.cartSnapshot.mode === 'ADVANCED';
@@ -1277,6 +1305,7 @@
                         }
                         self.inventoryFeatureEnabled = core.inventoryEnabled !== false;
                         self.printTodoUserVisible = !!core.printTodoUserVisible;
+                        self.transferPrintLockEnabled = !!core.transferPrintLockEnabled;
                         self.userEmailNotifyEnabled = core.userEmailNotifyEnabled !== false;
                         self.locationErrorMode = core.locationErrorMode === 'queue' ? 'queue' : 'immediate';
                         // 核心資料就緒 → 主表格立即顯示，不等待次要資料
@@ -1359,6 +1388,7 @@
                             }
                         }
                         if (secondary.printTodoUserVisible !== undefined) self.printTodoUserVisible = !!secondary.printTodoUserVisible;
+                        if (secondary.transferPrintLockEnabled !== undefined) self.transferPrintLockEnabled = !!secondary.transferPrintLockEnabled;
                         self.transferPendingCount = typeof secondary.transferCount === 'number' ? secondary.transferCount : 0;
                         if (secondary.transfer && !secondary.transfer.error) {
                             self.transferOptions = secondary.transfer;
@@ -1519,6 +1549,10 @@
             // 「待列印卡片可見」開關套用（設定 modal 儲存成功後呼叫）：卡片與待辦總數由 getter 即時重算
             applyPrintTodoUserVisible: function (next) {
                 this.printTodoUserVisible = !!next;
+            },
+            // 「轉移單未列印時鎖定」開關套用：printPending 已隨資產載入，按鈕／勾選／標籤由 isPrintLocked 即時重算
+            applyTransferPrintLockEnabled: function (next) {
+                this.transferPrintLockEnabled = !!next;
             },
             applyInventoryFeatureState: function (next) {
                 this.inventoryFeatureEnabled = next;
@@ -1748,8 +1782,11 @@
                     }
                     return;
                 }
-                var selectableAssets = this.filteredAssets.filter(function (a) { return a.status === '在庫'; });
+                // 全選不含轉移單未列印而鎖定者；取消全選仍涵蓋所有在庫（含開關開啟前已勾選者）
+                var inStockAssets = this.filteredAssets.filter(function (a) { return a.status === '在庫'; });
+                var selectableAssets = inStockAssets.filter(function (a) { return !self.isPrintLocked(a); });
                 var selectableIds = selectableAssets.map(function (a) { return a.assetId; });
+                var inStockIds = inStockAssets.map(function (a) { return a.assetId; });
                 var MAX_BATCH_SIZE = typeof window.BatchList_getMaxSize === 'function' ? window.BatchList_getMaxSize() : 500;
 
                 if (checked) {
@@ -1776,10 +1813,10 @@
                     }
                     this.selectedAssetIds = Array.from(new Set(prev.concat(selectableIds)));
                 } else {
-                    selectableIds.forEach(function (id) {
+                    inStockIds.forEach(function (id) {
                         if (typeof window.BatchList_removeItem === 'function') window.BatchList_removeItem(id);
                     });
-                    this.selectedAssetIds = this.selectedAssetIds.filter(function (id) { return selectableIds.indexOf(id) === -1; });
+                    this.selectedAssetIds = this.selectedAssetIds.filter(function (id) { return inStockIds.indexOf(id) === -1; });
                 }
             },
 
@@ -2186,6 +2223,7 @@
 
             /* ── 快速操作 modal 開關(舊頁 15022-15057, 15213-15235) ── */
             handleOpenTransferModal: function (asset) {
+                if (this.isPrintLocked(asset)) { this.toastOrAlert(this.printLockReason(asset), 'warning'); return; }
                 if (!this.transferOptions) {
                     alert('轉移選項尚未載入，請稍後再試');
                     return;
@@ -2195,6 +2233,7 @@
                 this.quickActionModalType = 'transfer';
             },
             handleOpenLendingModal: function (asset) {
+                if (this.isPrintLocked(asset)) { this.toastOrAlert(this.printLockReason(asset), 'warning'); return; }
                 if (!this.lendingOptions) {
                     alert('出借選項尚未載入，請稍後再試');
                     return;
@@ -2204,6 +2243,7 @@
                 this.quickActionModalType = 'lending';
             },
             handleOpenScrapModal: function (asset) {
+                if (this.isPrintLocked(asset)) { this.toastOrAlert(this.printLockReason(asset), 'warning'); return; }
                 this.selectedAsset = asset;
                 this.quickActionMode = this.isAdvancedMode ? 'queue' : 'submit';
                 this.quickActionModalType = 'scrap';
@@ -2332,6 +2372,11 @@
                 if (!window.AssetCartStore || !this.actionPanelState.assetId) return;
                 var assetId = this.actionPanelState.assetId;
                 var asset = this.actionPanelState.asset || this.resolveAssetDetail(assetId);
+                // 轉移單未列印鎖定：管理員不例外，故放在 isAdmin 例外之外
+                if (asset && (actionType === 'TRANSFER' || actionType === 'LEND' || actionType === 'SCRAP') && this.isPrintLocked(asset)) {
+                    this.toastOrAlert(this.printLockReason(asset), 'warning');
+                    return;
+                }
                 if (!this.isAdmin && asset) {
                     if (actionType === 'TRANSFER' && asset.canTransfer === false) {
                         this.toastOrAlert('您沒有權限轉移此資產', 'warning');
@@ -2412,6 +2457,11 @@
                 if (actionType === 'LEND' && !this.lendingOptions) { alert('出借選項尚未載入，請稍後再試'); return; }
                 var asset = this.actionPanelState.asset || this.resolveAssetDetail(this.actionPanelState.assetId);
                 if (!asset || !asset.assetId) return;
+                // 轉移單未列印鎖定：管理員不例外，故放在 isAdmin 例外之外
+                if ((actionType === 'TRANSFER' || actionType === 'LEND' || actionType === 'SCRAP') && this.isPrintLocked(asset)) {
+                    this.toastOrAlert(this.printLockReason(asset), 'warning');
+                    return;
+                }
                 if (!this.isAdmin) {
                     if (actionType === 'TRANSFER' && asset.canTransfer === false) {
                         this.toastOrAlert('您沒有權限轉移此資產', 'warning');
@@ -2595,6 +2645,7 @@
                 
                 if (actionType === 'INVENTORY') return selectedIds;
                 var blockedCount = 0;
+                var printLockedCount = 0;
                 var allowed = selectedIds.filter(function (assetId) {
                     var isTask = self.resolveAssetIsTask(assetId);
                     if (isTask) { blockedCount += 1; return false; }
@@ -2605,11 +2656,18 @@
                         blockedCount += 1; 
                         return false; 
                     }
+                    // 排除轉移單未列印而鎖定的資產（管理員不例外）
+                    if (assetDetail && self.isPrintLocked(assetDetail)) {
+                        blockedCount += 1;
+                        printLockedCount += 1;
+                        return false;
+                    }
                     
                     return true;
                 });
                 if (blockedCount > 0) {
-                    this.toastOrAlert('已自動排除 ' + blockedCount + ' 筆執行中或無操作權限的資產，僅保留可操作的項目。', 'warning');
+                    var lockNote = printLockedCount > 0 ? '（其中 ' + printLockedCount + ' 筆尚未列印轉移申請單）' : '';
+                    this.toastOrAlert('已自動排除 ' + blockedCount + ' 筆執行中或無操作權限的資產' + lockNote + '，僅保留可操作的項目。', 'warning');
                 }
                 return allowed;
             },
@@ -2820,7 +2878,7 @@
                 this.toastProgress('正在送出進階清單...');
                 var allAssetIds = items.map(function(i) { return i.assetId; });
                 this.addProcessingAssets(allAssetIds);
-                var successIds = [], failedIds = [], invalidIds = [], skippedIds = [];
+                var successIds = [], failedIds = [], invalidIds = [], skippedIds = [], printLockedIds = [];
                 var groupByPayload = function (actionItems) {
                     var groups = new Map();
                     actionItems.forEach(function (item) {
@@ -2838,18 +2896,16 @@
                     return groups.reduce(function (chain, group) {
                         return chain.then(function () {
                             var formData = Object.assign({}, group.payload, { assetIds: group.assetIds });
-                            var isTransfer = methodName === 'processBatchTransferApplication';
-                            if (isTransfer) formData.returnDetail = true;
+                            // 轉移、出借、報廢皆帶 returnDetail，依回傳逐筆分類（被鎖者算失敗、留在清單）
+                            formData.returnDetail = true;
                             return self.runScriptPromise(methodName, formData)
                                 .then(function (result) {
-                                    // 只有轉移依回傳分類；出借、報廢維持「有回應即成功」
-                                    var outcome = isTransfer
-                                        ? AppShared.classifyTransferSubmitResult(result, group.assetIds)
-                                        : { successIds: group.assetIds, skippedIds: [], failedIds: [], failureMessage: '' };
+                                    var outcome = AppShared.classifyTransferSubmitResult(result, group.assetIds);
                                     if (outcome.failureMessage) console.warn(methodName + ' 送出失敗：', outcome.failureMessage);
                                     successIds.push.apply(successIds, outcome.successIds);
                                     skippedIds.push.apply(skippedIds, outcome.skippedIds);
                                     failedIds.push.apply(failedIds, outcome.failedIds);
+                                    printLockedIds.push.apply(printLockedIds, outcome.printLockedIds || []);
                                 })
                                 .catch(function (error) { console.warn(methodName + ' 送出失敗：', error); failedIds.push.apply(failedIds, group.assetIds); });
                         });
@@ -2905,6 +2961,7 @@
                         if (failedIds.length > 0) messageParts.push('失敗 ' + failedIds.length + ' 筆');
                         if (invalidIds.length > 0) messageParts.push('缺少設定 ' + invalidIds.length + ' 筆');
                         if (skippedIds.length > 0) messageParts.push(AppShared.formatSkippedNoChange(skippedIds));
+                        if (printLockedIds.length > 0) messageParts.push(printLockedIds.length + ' 筆尚未列印轉移申請單，已留在清單');
                         var message = messageParts.length > 0 ? ('送出完成：' + messageParts.join('，')) : '送出完成';
                         var needsAttention = failedIds.length > 0 || invalidIds.length > 0 || skippedIds.length > 0;
                         self.toastOrAlert(needsAttention ? '⚠️ ' + message : '✅ ' + message, needsAttention ? 'warning' : 'success');
