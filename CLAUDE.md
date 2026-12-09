@@ -112,6 +112,16 @@ return {
 4. `clasp deploy` 建新版本
 5. 更新 Web App 部署設定(必要時)
 
+### 2026-12-09 轉移／出借、報廢全域功能開關（設定頁階層式開關）
+- 需求：管理員要能暫停受理轉移／出借、報廢申請（如盤點凍結、維護），並與既有同組代理開關形成階層。
+- 規則：
+  1. Script Property `TRANSFER_LEND_FEATURE_ENABLED`「轉移、出借功能」、`SCRAP_FEATURE_ENABLED`「報廢功能」，`!== 'false'` 為開（預設開，部署後行為不變；讀取失敗視為開）。設定頁「一般設定」最上方兩個開關；前端經 `getUserStateCore`／bundle 的 `transferLendFeatureEnabled`／`scrapFeatureEnabled` 取得，儲存後 `applyFeatureSwitches` 即時套用。
+  2. 關閉時所有人（含管理員、承辦窗口）不能送出新申請：`feature_switch.js` 的 `assertFeatureEnabled_` 位於 `processBatchTransferApplication`／`processBatchLending`／`processBatchScrapping` 的 try 第一行，經既有 catch 回傳「申請失敗：…」「申請出借失敗：…」「申請報廢失敗：…」＋「…功能目前已暫停，請聯絡管理員」；`returnDetail` 時 `ok:false`（進階清單算失敗、留在清單）。不擋接收／審核、拒絕、取消、退回轉移、歸還、列印並更新狀態、還原報廢、盤點、ISMS、管理員編輯、`commitScrapBatch`。`?ui=legacy` 不改，靠後端擋。
+  3. 階層：同組代理轉移出借需「同組資產可見」＋「轉移、出借功能」；同組代理報廢需「同組資產可見」＋「報廢功能」。設定頁子開關缺上層即灰掉並以琥珀字列出缺哪個（`groupProxyMissingParents`／`groupProxyBlockedHint`），**保留存值**；關閉「同組資產可見」仍清除子開關（既有行為）。**刻意不併入 `getGroupCollaborationSettings_()`**：送出入口已整個被擋，同組代理送出自然失效；併入會讓同組代理無法收尾在途流程（接收、歸還、退回、取消共用 `isGroupProxyTransferEnabled`）。
+  4. 前端（純函式 `featureOffReason`／`featureBannerText` 在 `alpine_store.html` 的 `<feature-switch-logic>` 區段，掛 `AppShared`）：store `featureFlags`／`featureOffReason(actionType)`／`featureBannerText`／`blockIfFeatureOff`；`handleOpen*Modal`、`commitActionSelection`、`openQueueActionModal`、`handleBatch*` 以 toast 擋下（管理員不例外）；列表桌面／卡片按鈕 `:disabled`＋title＋具名 CSS `.feature-off-disabled`（功能關閉說明優先於列印鎖定說明）；動作面板 `canTransfer/canLend/canScrap` 先看功能開關，title 改 `transferBlockReason`／`lendBlockReason`／`scrapBlockReason`；批次工具列與位置有誤清單按鈕停用；勾選框不變；頁首橫幅 `.feature-off-banner`（所有人可見，固定文字「目前暫停受理轉移、出借申請」／「…報廢申請」／「…轉移、出借及報廢申請」）。
+- 驗證：`node scripts/test_feature_switch.mjs`（46 項：helper、三入口以 stub 執行（管理員也擋、未讀資料、另一開關不受影響）、只擋三入口、設定讀寫、前端純函式、store 各入口、設定元件階層與保留存值、markup）、`node scripts/test_feature_switch_browser.mjs`（無頭 Chrome 真實 Alpine 18 項：橫幅、按鈕停用與 title、管理員點擊無效、與列印鎖定並存、一般使用者橫幅、設定頁排序／灰掉／提示／保留存值／儲存送出與即時套用）。既有 `test_transfer_print_lock*.mjs`、`test_transfer_no_change.mjs` 同步載入 `feature_switch.js` 與新 store 成員。規格：`docs/superpowers/specs/2026-12-09-transfer-scrap-feature-switch-design.md`。
+- 連帶修復：設定頁 HR 分頁「組別名稱轉換表 → 進階：編輯原始 JSON」自 2026-07-18（`9683cba`）起失效。原 textarea `@input="try { … } catch(e){}"`，Alpine 把事件運算式放在 `__self.result = …` 右側求值，`try` 陳述式造成語法錯誤，每次輸入只報錯、`parsedHrGroupNameMap` 不變；儲存送出的是上方逐列輸入框的值，JSON 修改被靜默丟棄。讀不到 HR 組織架構時畫面指引的 JSON 備援、刪除舊鍵、新增非官方組別對照因此都無法使用。改為草稿 `hrGroupMapJsonDraft`（`x-model`）＋失焦 `@change="applyHrGroupMapJson()"`（須為一般物件、值皆為文字；失敗保留草稿與原表並顯示 `.hr-map-json-error`），`<details @toggle>` 展開時以 `refreshHrGroupMapJsonDraft()` 與上方列同步、收合捨棄錯誤草稿；`save()` 有錯誤時擋下並提示。後端未改。通則：Alpine 事件運算式內勿寫 `try`／`if` 以外的陳述式，改呼叫元件方法。驗證：`node scripts/test_hr_group_map_json_browser.mjs`（10 項；把舊 textarea 放回會重現「修改後對照表不變、儲存送出舊表」）。
+
 ### 2026-11-27 轉移單未列印時鎖定轉移／出借／報廢
 - 需求：轉移完成後、列印轉移申請單前即可再轉移；A→B→C 時待列印清單只剩 B→C，上傳與審核的管理員對不上實際異動。
 - 規則：

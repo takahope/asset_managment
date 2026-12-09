@@ -87,7 +87,9 @@ const cartBlock = store.match(/\/\/ <cart-submit-result>[\s\S]*?\/\/ <\/cart-sub
 assert.ok(cartBlock, '找不到 <cart-submit-result> 區段');
 const fe = {};
 vm.createContext(fe);
-vm.runInContext(lockBlock[0] + '\n' + cartBlock[0], fe);
+const featureBlock = store.match(/\/\/ <feature-switch-logic>[\s\S]*?\/\/ <\/feature-switch-logic>/);
+assert.ok(featureBlock, '找不到 <feature-switch-logic> 區段');
+vm.runInContext(lockBlock[0] + '\n' + cartBlock[0] + '\n' + featureBlock[0], fe);
 const MSG_CONTACT = '此財產的轉移申請單尚未列印，請聯絡資料更新承辦窗口列印後再操作';
 const MSG_SELF = '此財產的轉移申請單尚未列印，請先至『待列印轉移申請單』列印並更新狀態';
 
@@ -136,6 +138,9 @@ ok('F5 各入口原始碼皆呼叫 isPrintLocked', memberHeads.every(h => extrac
 // 以實際 store 成員組成物件執行（管理員也不例外）
 const storeSrc = [
   'transferPrintLockEnabled: false,', 'printTodoUserVisible: false,',
+  'transferLendFeatureEnabled: true,', 'scrapFeatureEnabled: true,',
+  extractMember(store, 'get featureFlags()'), extractMember(store, 'featureOffReason: function'),
+  extractMember(store, 'blockIfFeatureOff: function'),
   extractMember(store, 'get canSeePrintTodo()'),
   extractMember(store, 'isPrintLocked: function'), extractMember(store, 'printLockReason: function'),
   extractMember(store, 'applyTransferPrintLockEnabled: function'),
@@ -143,7 +148,7 @@ const storeSrc = [
 ].join('\n');
 function makeStore(over) {
   const ctx = {
-    AppShared: { isPrintLockedAsset: fe.isPrintLockedAsset, printLockReason: fe.printLockReason },
+    AppShared: { isPrintLockedAsset: fe.isPrintLockedAsset, printLockReason: fe.printLockReason, featureOffReason: fe.featureOffReason },
     ACTION_MODAL_BY_TYPE: { TRANSFER: 'transfer', LEND: 'lending', SCRAP: 'scrap' },
     window: { AssetCartStore: { added: [], addOrUpdateItem(i) { this.added.push(i.assetId); return true; } } },
     alert: () => {}
@@ -210,13 +215,15 @@ function makeStore(over) {
   const views = read('alpine_views.html');
   ok('F8 列表：不可勾選、按鈕停用、標籤', views.includes('!store.isPrintLocked(a)') &&
     views.includes("isSelectable = asset.status === '在庫' && !(printLocked && !store.isAdvancedMode)") &&
-    (views.match(/:disabled="row\.printLocked"/g) || []).length === 6 &&
+    (views.match(/:disabled="row\.printLocked \|\| !!row\.(transfer|lend|scrap)OffReason"/g) || []).length === 6 &&
     (views.match(/class="print-lock-badge"/g) || []).length === 2 &&
     /\.print-lock-badge\s*\{/.test(views) && /\.print-lock-disabled\s*\{/.test(views));
   const inv = read('alpine_inventory_script.html');
   ok('F9 動作面板 getter 含鎖定（管理員不例外）', (inv.match(/isPrintLocked\(this\.asset\)/g) || []).length >= 3 && inv.includes('get printLockReason()'));
   const invModals = read('alpine_inventory_modals.html');
-  ok('F10 動作面板 title 優先顯示鎖定說明', [views, invModals].every(src => (src.match(/:title="printLockReason \|\| /g) || []).length === 3));
+  // 2026-12-09 起 title 改用 *BlockReason（功能開關關閉說明 || 鎖定說明）
+  ok('F10 動作面板 title 優先顯示鎖定說明', [views, invModals].every(src => (src.match(/:title="(transfer|lend|scrap)BlockReason \|\| /g) || []).length === 3) &&
+    ['transfer', 'lend', 'scrap'].every(k => new RegExp('get ' + k + 'BlockReason\\(\\) \\{ return this\\.\\$store\\.app\\.featureOffReason\\([^)]*\\) \\|\\| this\\.printLockReason; \\}').test(inv)));
 }
 
 console.log(`✅ 轉移單未列印鎖定：${passed} 項通過`);

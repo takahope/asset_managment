@@ -42,7 +42,10 @@ function extractMember(src, head) {
 }
 const lockBlock = storeHtml.match(/\/\/ <print-lock-logic>[\s\S]*?\/\/ <\/print-lock-logic>/);
 assert.ok(lockBlock, '找不到 <print-lock-logic> 區段');
+const featureBlock = storeHtml.match(/\/\/ <feature-switch-logic>[\s\S]*?\/\/ <\/feature-switch-logic>/);
+assert.ok(featureBlock, '找不到 <feature-switch-logic> 區段');
 const storeMembers = ['get canSeePrintTodo()', 'isPrintLocked: function', 'printLockReason: function',
+  'get featureFlags()', 'featureOffReason: function', 'blockIfFeatureOff: function',
   'applyTransferPrintLockEnabled: function', 'handleOpenTransferModal: function', 'handleOpenLendingModal: function',
   'handleOpenScrapModal: function', 'handleSelectAll: function', 'handleAssetSelect: function']
   .map(h => extractMember(storeHtml, h)).join('\n');
@@ -65,12 +68,14 @@ console.warn = function () { window.__issues.push('console.warn: ' + Array.from(
 window.requestAnimationFrame = function (cb) { return setTimeout(function () { cb(performance.now()); }, 16); };
 window.__toasts = [];
 ${lockBlock[0]}
+${featureBlock[0]}
 window.AppShared = {
   STATUS_COLORS: { '在庫': 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   STATUS_DETAIL_TYPES: { '轉移中': 'transfer' },
   stableStringify: function (v) { return JSON.stringify(v); },
   getAssetAliasLabel: function () { return '別名'; }, getAssetAliasDisplay: function () { return '-'; },
-  isPrintLockedAsset: isPrintLockedAsset, printLockReason: printLockReason
+  isPrintLockedAsset: isPrintLockedAsset, printLockReason: printLockReason,
+  featureOffReason: featureOffReason, featureBannerText: featureBannerText
 };
 var AppShared = window.AppShared, S = window.AppShared;
 function mk(id, printPending) {
@@ -85,6 +90,7 @@ document.addEventListener('alpine:init', function () {
     filters: {}, assetsVersion: 0, currentUserEmail: 'a@x.com', transferOptions: {}, lendingOptions: {},
     isAdmin: true, viewMode: 'admin', get isAdminView() { return this.isAdmin && this.viewMode === 'admin'; },
     isAdvancedMode: false, printTodoUserVisible: false, transferPrintLockEnabled: true,
+    transferLendFeatureEnabled: true, scrapFeatureEnabled: true,
     selectedAssetIds: [], statusDetailState: null, inventoryStatusByAsset: {},
     visibleColumns: ['assetName', 'aliasDisplay', 'modelBrand', 'leader', 'userName', 'location', 'group', 'systemCategory', 'category', 'status'],
     quickActionModalType: null, selectedAsset: null,

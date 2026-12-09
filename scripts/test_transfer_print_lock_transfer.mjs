@@ -85,6 +85,7 @@ function runScenario({ assets, formData, admin = true, props = {}, me = 'admin@x
   vm.runInContext(read('transfer_no_change.js'), ctx);
   vm.runInContext(read('transfer_applicant_label.js'), ctx);
   vm.runInContext(read('transfer_print_lock.js'), ctx);
+  vm.runInContext(read('feature_switch.js'), ctx); // 送出入口的功能開關（spec 2026-12-09）
   vm.runInContext(fnSrc, ctx);
   const origFind = ctx.findAssetLocation;
   let last = null;

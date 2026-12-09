@@ -225,6 +225,34 @@
     }
     // </print-lock-logic>
 
+    // <feature-switch-logic>（轉移／出借、報廢全域功能開關，spec 2026-12-09-transfer-scrap-feature-switch；scripts/test_feature_switch.mjs 擷取此段測試）
+    // flags = { transferLend: bool, scrap: bool }；關閉時管理員也擋，只擋送出新申請
+    var FEATURE_OFF_REASONS = {
+        transferLend: '轉移、出借功能目前已由管理員暫停',
+        scrap: '報廢功能目前已由管理員暫停'
+    };
+    function featureKindOf(actionType) {
+        var t = String(actionType || '').toUpperCase();
+        if (t === 'TRANSFER' || t === 'LEND' || t === 'LENDING') return 'transferLend';
+        if (t === 'SCRAP') return 'scrap';
+        return '';
+    }
+    // 功能開啟或非轉移／出借／報廢動作回 ''
+    function featureOffReason(flags, actionType) {
+        var kind = featureKindOf(actionType);
+        if (!kind || !flags || flags[kind] !== false) return '';
+        return FEATURE_OFF_REASONS[kind];
+    }
+    function featureBannerText(flags) {
+        var tl = !!flags && flags.transferLend === false;
+        var sc = !!flags && flags.scrap === false;
+        if (tl && sc) return '目前暫停受理轉移、出借及報廢申請';
+        if (tl) return '目前暫停受理轉移、出借申請';
+        if (sc) return '目前暫停受理報廢申請';
+        return '';
+    }
+    // </feature-switch-logic>
+
     /* ============ E. 共用命名空間(供 alpine_views 等 partial 取用) ============ */
     window.AppShared = {
         ACTION_LABELS: ACTION_LABELS,
@@ -252,7 +280,9 @@
         classifyTransferSubmitResult: classifyTransferSubmitResult,
         formatSkippedNoChange: formatSkippedNoChange,
         isPrintLockedAsset: isPrintLockedAsset,
-        printLockReason: printLockReason
+        printLockReason: printLockReason,
+        featureOffReason: featureOffReason,
+        featureBannerText: featureBannerText
     };
 
     /* ============ E2. 可搜尋單選下拉(轉移彈窗用;外觀比照主頁篩選區下拉) ============ */
@@ -502,6 +532,8 @@
             inventoryFeatureEnabled: true,
             printTodoUserVisible: false, // 待列印卡片是否對一般使用者開放（設定「待列印卡片可見」，spec 2026-11-27）
             transferPrintLockEnabled: false, // 轉移單未列印時鎖定轉移／出借／報廢（spec 2026-11-27-transfer-print-lock）
+            transferLendFeatureEnabled: true, // 轉移、出借功能開關（spec 2026-12-09-transfer-scrap-feature-switch）
+            scrapFeatureEnabled: true,        // 報廢功能開關
             userEmailNotifyEnabled: true,     // ✨ 開機由 core.userEmailNotifyEnabled 覆寫
             locationErrorMode: 'immediate',   // ✨ 開機由 core.locationErrorMode 覆寫
             locationErrorCount: 0,            // ✨ 待確認財產卡片計數
@@ -558,6 +590,23 @@
             },
             printLockReason: function (asset) {
                 return AppShared.printLockReason(this.transferPrintLockEnabled, asset, this.isAdmin || !!this.printTodoUserVisible);
+            },
+            // 全域功能開關（管理員不例外；只擋送出新申請）
+            get featureFlags() {
+                return { transferLend: this.transferLendFeatureEnabled !== false, scrap: this.scrapFeatureEnabled !== false };
+            },
+            featureOffReason: function (actionType) {
+                return AppShared.featureOffReason(this.featureFlags, actionType);
+            },
+            get featureBannerText() {
+                return AppShared.featureBannerText(this.featureFlags);
+            },
+            // 功能關閉時 toast 並回 true，供各入口提前返回
+            blockIfFeatureOff: function (actionType) {
+                var reason = this.featureOffReason(actionType);
+                if (!reason) return false;
+                this.toastOrAlert(reason, 'warning');
+                return true;
             },
             get isAdvancedMode() {
                 return this.cartSnapshot.mode === 'ADVANCED';
@@ -1306,6 +1355,8 @@
                         self.inventoryFeatureEnabled = core.inventoryEnabled !== false;
                         self.printTodoUserVisible = !!core.printTodoUserVisible;
                         self.transferPrintLockEnabled = !!core.transferPrintLockEnabled;
+                        self.transferLendFeatureEnabled = core.transferLendFeatureEnabled !== false;
+                        self.scrapFeatureEnabled = core.scrapFeatureEnabled !== false;
                         self.userEmailNotifyEnabled = core.userEmailNotifyEnabled !== false;
                         self.locationErrorMode = core.locationErrorMode === 'queue' ? 'queue' : 'immediate';
                         // 核心資料就緒 → 主表格立即顯示，不等待次要資料
@@ -1389,6 +1440,8 @@
                         }
                         if (secondary.printTodoUserVisible !== undefined) self.printTodoUserVisible = !!secondary.printTodoUserVisible;
                         if (secondary.transferPrintLockEnabled !== undefined) self.transferPrintLockEnabled = !!secondary.transferPrintLockEnabled;
+                        if (secondary.transferLendFeatureEnabled !== undefined) self.transferLendFeatureEnabled = secondary.transferLendFeatureEnabled !== false;
+                        if (secondary.scrapFeatureEnabled !== undefined) self.scrapFeatureEnabled = secondary.scrapFeatureEnabled !== false;
                         self.transferPendingCount = typeof secondary.transferCount === 'number' ? secondary.transferCount : 0;
                         if (secondary.transfer && !secondary.transfer.error) {
                             self.transferOptions = secondary.transfer;
@@ -1553,6 +1606,11 @@
             // 「轉移單未列印時鎖定」開關套用：printPending 已隨資產載入，按鈕／勾選／標籤由 isPrintLocked 即時重算
             applyTransferPrintLockEnabled: function (next) {
                 this.transferPrintLockEnabled = !!next;
+            },
+            // 轉移／出借、報廢功能開關套用（設定 modal 儲存成功後呼叫）：按鈕、橫幅由 featureFlags 即時重算
+            applyFeatureSwitches: function (transferLend, scrap) {
+                this.transferLendFeatureEnabled = transferLend !== false;
+                this.scrapFeatureEnabled = scrap !== false;
             },
             applyInventoryFeatureState: function (next) {
                 this.inventoryFeatureEnabled = next;
@@ -2223,6 +2281,7 @@
 
             /* ── 快速操作 modal 開關(舊頁 15022-15057, 15213-15235) ── */
             handleOpenTransferModal: function (asset) {
+                if (this.blockIfFeatureOff('TRANSFER')) return; // 功能開關關閉（管理員不例外）
                 if (this.isPrintLocked(asset)) { this.toastOrAlert(this.printLockReason(asset), 'warning'); return; }
                 if (!this.transferOptions) {
                     alert('轉移選項尚未載入，請稍後再試');
@@ -2233,6 +2292,7 @@
                 this.quickActionModalType = 'transfer';
             },
             handleOpenLendingModal: function (asset) {
+                if (this.blockIfFeatureOff('LEND')) return; // 功能開關關閉（管理員不例外）
                 if (this.isPrintLocked(asset)) { this.toastOrAlert(this.printLockReason(asset), 'warning'); return; }
                 if (!this.lendingOptions) {
                     alert('出借選項尚未載入，請稍後再試');
@@ -2243,6 +2303,7 @@
                 this.quickActionModalType = 'lending';
             },
             handleOpenScrapModal: function (asset) {
+                if (this.blockIfFeatureOff('SCRAP')) return; // 功能開關關閉（管理員不例外）
                 if (this.isPrintLocked(asset)) { this.toastOrAlert(this.printLockReason(asset), 'warning'); return; }
                 this.selectedAsset = asset;
                 this.quickActionMode = this.isAdvancedMode ? 'queue' : 'submit';
@@ -2372,6 +2433,7 @@
                 if (!window.AssetCartStore || !this.actionPanelState.assetId) return;
                 var assetId = this.actionPanelState.assetId;
                 var asset = this.actionPanelState.asset || this.resolveAssetDetail(assetId);
+                if (this.blockIfFeatureOff(actionType)) return; // 功能開關關閉（管理員不例外）
                 // 轉移單未列印鎖定：管理員不例外，故放在 isAdmin 例外之外
                 if (asset && (actionType === 'TRANSFER' || actionType === 'LEND' || actionType === 'SCRAP') && this.isPrintLocked(asset)) {
                     this.toastOrAlert(this.printLockReason(asset), 'warning');
@@ -2453,6 +2515,7 @@
             openQueueActionModal: function (actionType) {
                 var modalType = ACTION_MODAL_BY_TYPE[actionType];
                 if (!modalType) return;
+                if (this.blockIfFeatureOff(actionType)) return; // 功能開關關閉（管理員不例外）
                 if (actionType === 'TRANSFER' && !this.transferOptions) { alert('轉移選項尚未載入，請稍後再試'); return; }
                 if (actionType === 'LEND' && !this.lendingOptions) { alert('出借選項尚未載入，請稍後再試'); return; }
                 var asset = this.actionPanelState.asset || this.resolveAssetDetail(this.actionPanelState.assetId);
@@ -2672,6 +2735,7 @@
                 return allowed;
             },
             handleBatchTransfer: function (overrideIds) {
+                if (this.blockIfFeatureOff('TRANSFER')) return; // 功能開關關閉（管理員不例外）
                 if (!this.transferOptions) { alert('轉移選項尚未載入，請稍後再試'); return; }
                 if (overrideIds && Array.isArray(overrideIds)) {
                     if (overrideIds.length === 0) { alert('請先選取要處理的資產'); return; }
@@ -2698,6 +2762,7 @@
                 this.batchModalType = 'transfer';
             },
             handleBatchLending: function (overrideIds) {
+                if (this.blockIfFeatureOff('LEND')) return; // 功能開關關閉（管理員不例外）
                 if (!this.lendingOptions) { alert('出借選項尚未載入，請稍後再試'); return; }
                 if (overrideIds && Array.isArray(overrideIds)) {
                     if (overrideIds.length === 0) { alert('請先選取要處理的資產'); return; }
@@ -2724,6 +2789,7 @@
                 this.batchModalType = 'lending';
             },
             handleBatchScrap: function (overrideIds) {
+                if (this.blockIfFeatureOff('SCRAP')) return; // 功能開關關閉（管理員不例外）
                 if (overrideIds && Array.isArray(overrideIds)) {
                     if (overrideIds.length === 0) { alert('請先選取要處理的資產'); return; }
                     var allowedOverride = this.getSelectedAssetsForAction('SCRAP', overrideIds);

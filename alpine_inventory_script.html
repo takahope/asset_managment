@@ -203,24 +203,31 @@ document.addEventListener('alpine:init', function () {
             },
             get canTransfer() {
                 if (!this.hasAsset) return true;
+                if (this.$store.app.featureOffReason('TRANSFER')) return false; // 功能開關關閉，管理員不例外
                 if (this.$store.app.isPrintLocked(this.asset)) return false; // 轉移單未列印鎖定，管理員不例外
                 if (this.$store.app.isAdmin) return true;
                 return this.asset.canTransfer !== false;
             },
             get canLend() {
                 if (!this.hasAsset) return true;
+                if (this.$store.app.featureOffReason('LEND')) return false; // 功能開關關閉，管理員不例外
                 if (this.$store.app.isPrintLocked(this.asset)) return false; // 轉移單未列印鎖定，管理員不例外
                 if (this.$store.app.isAdmin) return true;
                 return this.asset.canLend !== false;
             },
             get canScrap() {
                 if (!this.hasAsset) return true;
+                if (this.$store.app.featureOffReason('SCRAP')) return false; // 功能開關關閉，管理員不例外
                 if (this.$store.app.isPrintLocked(this.asset)) return false; // 轉移單未列印鎖定，管理員不例外
                 if (this.$store.app.isAdmin) return true;
                 return this.asset.canScrap !== false;
             },
             // 轉移單未列印鎖定說明（未鎖為空字串），供轉移／出借／報廢鈕 title
             get printLockReason() { return this.hasAsset ? this.$store.app.printLockReason(this.asset) : ''; },
+            // 各動作停用說明：功能開關關閉優先，其次轉移單未列印鎖定（皆無為空字串）
+            get transferBlockReason() { return this.$store.app.featureOffReason('TRANSFER') || this.printLockReason; },
+            get lendBlockReason() { return this.$store.app.featureOffReason('LEND') || this.printLockReason; },
+            get scrapBlockReason() { return this.$store.app.featureOffReason('SCRAP') || this.printLockReason; },
             get hasInventoryTask() { return this.state.assetId ? this.$store.app.hasInventoryTaskForActionPanel(this.state.assetId) : false; },
             get inventoryStatusLabel() { return this.state.assetId ? this.$store.app.resolveInventoryStatusLabel(this.state.assetId) : '無盤點任務'; },
             get ismsEnabled() { return this.$store.app.ismsEnabled; },
