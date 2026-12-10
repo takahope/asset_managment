@@ -138,7 +138,7 @@ ok('F5 各入口原始碼皆呼叫 isPrintLocked', memberHeads.every(h => extrac
 // 以實際 store 成員組成物件執行（管理員也不例外）
 const storeSrc = [
   'transferPrintLockEnabled: false,', 'printTodoUserVisible: false,',
-  'transferLendFeatureEnabled: true,', 'scrapFeatureEnabled: true,',
+  'transferFeatureEnabled: true,', 'scrapFeatureEnabled: true,',
   extractMember(store, 'get featureFlags()'), extractMember(store, 'featureOffReason: function'),
   extractMember(store, 'blockIfFeatureOff: function'),
   extractMember(store, 'get canSeePrintTodo()'),
@@ -215,7 +215,7 @@ function makeStore(over) {
   const views = read('alpine_views.html');
   ok('F8 列表：不可勾選、按鈕停用、標籤', views.includes('!store.isPrintLocked(a)') &&
     views.includes("isSelectable = asset.status === '在庫' && !(printLocked && !store.isAdvancedMode)") &&
-    (views.match(/:disabled="row\.printLocked \|\| !!row\.(transfer|lend|scrap)OffReason"/g) || []).length === 6 &&
+    (views.match(/:disabled="row\.printLocked( \|\| !!row\.(transfer|scrap)OffReason)?"/g) || []).length === 6 &&
     (views.match(/class="print-lock-badge"/g) || []).length === 2 &&
     /\.print-lock-badge\s*\{/.test(views) && /\.print-lock-disabled\s*\{/.test(views));
   const inv = read('alpine_inventory_script.html');
@@ -223,7 +223,8 @@ function makeStore(over) {
   const invModals = read('alpine_inventory_modals.html');
   // 2026-12-09 起 title 改用 *BlockReason（功能開關關閉說明 || 鎖定說明）
   ok('F10 動作面板 title 優先顯示鎖定說明', [views, invModals].every(src => (src.match(/:title="(transfer|lend|scrap)BlockReason \|\| /g) || []).length === 3) &&
-    ['transfer', 'lend', 'scrap'].every(k => new RegExp('get ' + k + 'BlockReason\\(\\) \\{ return this\\.\\$store\\.app\\.featureOffReason\\([^)]*\\) \\|\\| this\\.printLockReason; \\}').test(inv)));
+    ['transfer', 'scrap'].every(k => new RegExp('get ' + k + 'BlockReason\\(\\) \\{ return this\\.\\$store\\.app\\.featureOffReason\\([^)]*\\) \\|\\| this\\.printLockReason; \\}').test(inv)) &&
+    inv.includes('get lendBlockReason() { return this.printLockReason; }')); // 出借不受功能開關影響（2026-12-10）
 }
 
 console.log(`✅ 轉移單未列印鎖定：${passed} 項通過`);

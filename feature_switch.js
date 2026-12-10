@@ -1,6 +1,6 @@
 /**
- * 轉移／出借、報廢全域功能開關（spec 2026-12-09-transfer-scrap-feature-switch）
- * 關閉時所有人（含管理員）不能送出新申請；在途流程（接收、歸還、退回、取消、列印）不受影響。
+ * 轉移、報廢全域功能開關（spec 2026-12-09-transfer-scrap-feature-switch）
+ * 關閉時所有人（含管理員）不能送出新申請；出借與在途流程（接收、歸還、退回、取消、列印）不受影響。
  * scripts/test_feature_switch.mjs 直接載入測試。
  */
 
@@ -14,9 +14,9 @@ function readFeatureSwitch_(key) {
   }
 }
 
-/** 「轉移、出借功能」開關 */
-function isTransferLendFeatureEnabled_() {
-  return readFeatureSwitch_('TRANSFER_LEND_FEATURE_ENABLED');
+/** 「轉移功能」開關（出借不受影響） */
+function isTransferFeatureEnabled_() {
+  return readFeatureSwitch_('TRANSFER_FEATURE_ENABLED');
 }
 
 /** 「報廢功能」開關 */
@@ -28,11 +28,11 @@ function isScrapFeatureEnabled_() {
 function featureOffMessage_(kind) {
   return kind === 'scrap'
     ? '報廢功能目前已暫停，請聯絡管理員'
-    : '轉移、出借功能目前已暫停，請聯絡管理員';
+    : '轉移功能目前已暫停，請聯絡管理員';
 }
 
 /** 送出入口檢查：功能關閉時 throw（管理員不例外） */
 function assertFeatureEnabled_(kind) {
-  const enabled = kind === 'scrap' ? isScrapFeatureEnabled_() : isTransferLendFeatureEnabled_();
+  const enabled = kind === 'scrap' ? isScrapFeatureEnabled_() : isTransferFeatureEnabled_();
   if (!enabled) throw new Error(featureOffMessage_(kind));
 }

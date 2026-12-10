@@ -1366,7 +1366,7 @@ function getUserStateCore(forceUserScope) {
       inventoryEnabled:  isInventoryFeatureEnabled(), // 廉價旗標，前端需先知道以決定是否顯示盤點
       printTodoUserVisible: isPrintTodoUserVisible_(), // 待列印卡片是否對一般使用者開放
       transferPrintLockEnabled: isTransferPrintLockEnabled_(), // 轉移單未列印鎖定開關
-      transferLendFeatureEnabled: isTransferLendFeatureEnabled_(), // 轉移、出借功能開關（feature_switch.js）
+      transferFeatureEnabled: isTransferFeatureEnabled_(), // 轉移功能開關（feature_switch.js）
       scrapFeatureEnabled: isScrapFeatureEnabled_(),               // 報廢功能開關
       locationErrorMode: getLocationErrorMode_(),      // ✨ 位置有誤執行模式（immediate/queue），前端按鈕分流用
       userEmailNotifyEnabled: isUserEmailEnabled(),    // ✨ 一般使用者郵件通知開關狀態
@@ -1447,7 +1447,7 @@ function getUserStateBundle(forceUserScope) {
       inventoryEnabled: isInventoryFeatureEnabled(),
       printTodoUserVisible: isPrintTodoUserVisible_(),
       transferPrintLockEnabled: isTransferPrintLockEnabled_(),
-      transferLendFeatureEnabled: isTransferLendFeatureEnabled_(),
+      transferFeatureEnabled: isTransferFeatureEnabled_(),
       scrapFeatureEnabled: isScrapFeatureEnabled_(),
       inventory:        secondary.inventory,
       transferCount:    secondary.transferCount,
@@ -1811,7 +1811,7 @@ function processBatchTransferApplication(formData) {
   const skippedNoChangeIds = []; // 保管人、使用人、地點皆與目前相同而略過（所有模式）
   const skippedPrintLockedIds = []; // 轉移單未列印而略過（transfer_print_lock.js）
   try {
-    assertFeatureEnabled_('transferLend'); // 「轉移、出借功能」關閉時一律擋（feature_switch.js，管理員不例外）
+    assertFeatureEnabled_('transfer'); // 「轉移功能」關閉時一律擋（feature_switch.js，管理員不例外）
     const {
       assetIds,
       newKeeperEmail,
@@ -3779,7 +3779,6 @@ function processBatchLending(formData) {
   const createdIds = [];
   const skippedPrintLockedIds = []; // 轉移申請單尚未列印而略過
   try {
-    assertFeatureEnabled_('transferLend'); // 「轉移、出借功能」關閉時一律擋（feature_switch.js，管理員不例外）
     const { assetIds, borrowerName, returnDate, reason, lendingLocation, borrowerType, contactPhone } = formData;
     const normalizedBorrowerType = borrowerType === 'external' ? 'external' : 'internal';
     const trimmedBorrowerName = String(borrowerName || '').trim();
@@ -5760,7 +5759,7 @@ function getSystemSettings() {
     fabMenuEnabled: props.getProperty('FAB_MENU_ENABLED') !== 'false',
     printTodoUserVisible: isPrintTodoUserVisible_(),
     transferPrintLockEnabled: isTransferPrintLockEnabled_(),
-    transferLendFeatureEnabled: isTransferLendFeatureEnabled_(),
+    transferFeatureEnabled: isTransferFeatureEnabled_(),
     scrapFeatureEnabled: isScrapFeatureEnabled_(),
     locationErrorMode: getLocationErrorMode_(), // ✨ 位置有誤執行模式
     // ✨ 實驗組公用財產設定
@@ -5838,9 +5837,9 @@ function saveSystemSettings(settings) {
   if (s.transferPrintLockEnabled !== undefined) {
     props.setProperty('TRANSFER_PRINT_LOCK_ENABLED', String(!!s.transferPrintLockEnabled));
   }
-  // 轉移／出借、報廢全域功能開關（feature_switch.js）
-  if (s.transferLendFeatureEnabled !== undefined) {
-    props.setProperty('TRANSFER_LEND_FEATURE_ENABLED', String(!!s.transferLendFeatureEnabled));
+  // 轉移、報廢全域功能開關（feature_switch.js）
+  if (s.transferFeatureEnabled !== undefined) {
+    props.setProperty('TRANSFER_FEATURE_ENABLED', String(!!s.transferFeatureEnabled));
   }
   if (s.scrapFeatureEnabled !== undefined) {
     props.setProperty('SCRAP_FEATURE_ENABLED', String(!!s.scrapFeatureEnabled));

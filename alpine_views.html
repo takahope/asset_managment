@@ -360,7 +360,6 @@ document.addEventListener('alpine:init', function () {
                 var cancelCtx = store.getCancelContext();
                 // 功能開關關閉說明（整頁共用；開啟為空字串）
                 var transferOffReason = store.featureOffReason('TRANSFER');
-                var lendOffReason = store.featureOffReason('LEND');
                 var scrapOffReason = store.featureOffReason('SCRAP');
                 return this.paginatedAssets.map(function (asset, index) {
                     var isTask = store.isInventoryTaskOnly(asset);
@@ -406,7 +405,6 @@ document.addEventListener('alpine:init', function () {
                         printLocked: printLocked,
                         printLockReason: printLocked ? store.printLockReason(asset) : '',
                         transferOffReason: transferOffReason,
-                        lendOffReason: lendOffReason,
                         scrapOffReason: scrapOffReason,
                         isGroupMemberAsset: isGroupMemberAsset,
                         rowBaseClass: rowBaseClass,
@@ -783,7 +781,7 @@ document.addEventListener('alpine:init', function () {
     .status-detail-cancel-back:hover { background: #ffe4e6; }
     /* 轉移單未列印鎖定（spec 2026-11-27-transfer-print-lock；凍結 Tailwind 不保證收錄，改用具名 CSS） */
     .print-lock-disabled { opacity: .45; cursor: not-allowed; }
-    /* 轉移／出借、報廢功能開關（spec 2026-12-09-transfer-scrap-feature-switch） */
+    /* 轉移、報廢功能開關（spec 2026-12-09-transfer-scrap-feature-switch） */
     .feature-off-disabled { opacity: .45; cursor: not-allowed; }
     .feature-off-banner {
         display: flex; align-items: center; gap: 8px; margin-bottom: 16px; padding: 10px 14px;
@@ -868,7 +866,7 @@ document.addEventListener('alpine:init', function () {
 <main id="app-root" x-data>
 <template x-if="$store.app.isReady">
     <div class="page-shell max-w-[1600px] mx-auto">
-        <!-- 轉移／出借、報廢功能暫停橫幅（spec 2026-12-09-transfer-scrap-feature-switch；所有使用者可見） -->
+        <!-- 轉移、報廢功能暫停橫幅（spec 2026-12-09-transfer-scrap-feature-switch；所有使用者可見） -->
         <div class="feature-off-banner" role="status" x-show="$store.app.featureBannerText" style="display: none;">
             <i class="fa-solid fa-circle-pause" aria-hidden="true"></i>
             <span x-text="$store.app.featureBannerText"></span>
@@ -1775,7 +1773,7 @@ document.addEventListener('alpine:init', function () {
                                                             <i class="fa-solid fa-right-left text-base"></i><span>轉移</span>
                                                         </button>
                                                         <button type="button" x-show="$store.app.isAdminView || row.asset.canLend !== false" @click.stop="$store.app.handleOpenLendingModal(row.asset)"
-                                                                :disabled="row.printLocked || !!row.lendOffReason" :class="row.lendOffReason ? 'feature-off-disabled' : (row.printLocked ? 'print-lock-disabled' : '')" :title="row.lendOffReason || row.printLockReason || '出借'"
+                                                                :disabled="row.printLocked" :class="row.printLocked ? 'print-lock-disabled' : ''" :title="row.printLockReason || '出借'"
                                                                 class="inline-flex min-h-[36px] items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold border-purple-200 bg-purple-50 text-purple-700">
                                                             <i class="fa-solid fa-hand-holding-hand text-base"></i><span>出借</span>
                                                         </button>
@@ -1960,7 +1958,7 @@ document.addEventListener('alpine:init', function () {
                                                             <i class="fa-solid fa-right-left text-base"></i>
                                                         </button>
                                                         <button type="button" x-show="$store.app.isAdminView || row.asset.canLend !== false" @click="$store.app.handleOpenLendingModal(row.asset)"
-                                                                :disabled="row.printLocked || !!row.lendOffReason" :class="row.lendOffReason ? 'feature-off-disabled' : (row.printLocked ? 'print-lock-disabled' : '')" :title="row.lendOffReason || row.printLockReason || '出借'"
+                                                                :disabled="row.printLocked" :class="row.printLocked ? 'print-lock-disabled' : ''" :title="row.printLockReason || '出借'"
                                                                 class="text-purple-600 hover:text-purple-800 transition-colors p-1">
                                                             <i class="fa-solid fa-hand-holding-hand text-base"></i>
                                                         </button>

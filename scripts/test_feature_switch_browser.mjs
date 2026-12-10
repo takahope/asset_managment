@@ -1,4 +1,4 @@
-// 轉移／出借、報廢全域功能開關：瀏覽器測試（spec 2026-12-09-transfer-scrap-feature-switch）
+// 轉移、報廢全域功能開關：瀏覽器測試（出借不受影響，2026-12-10）（spec 2026-12-09-transfer-scrap-feature-switch）
 // 無頭 Chrome + 真實 Alpine 3.15.12。頁面由 repo 實際程式碼組成：
 // alpine_views.html 的頁首橫幅、assetTable 元件與 markup／具名 CSS；alpine_store.html 的 <print-lock-logic>、
 // <feature-switch-logic> 區段與相關 store 成員；alpine_model_setting.html 整份（google.script.run 以假資料回應）；css_tailwind.html。
@@ -77,7 +77,7 @@ window.__saved = null;
 window.__responses = {
   getCopilotSettings: { enabled: true, provider: 'GEMINI' },
   getSystemSettings: { groupViewEnabled: true, groupProxyTransferLendEnabled: true, groupProxyScrapEnabled: true,
-    transferLendFeatureEnabled: false, scrapFeatureEnabled: true, inventoryFeatureEnabled: true, fabMenuEnabled: true },
+    transferFeatureEnabled: false, scrapFeatureEnabled: true, inventoryFeatureEnabled: true, fabMenuEnabled: true },
   getResolvedLocationErrorCount: 0
 };
 function makeRunner() {
@@ -116,7 +116,7 @@ document.addEventListener('alpine:init', function () {
     filters: {}, assetsVersion: 0, currentUserEmail: 'a@x.com', transferOptions: {}, lendingOptions: {},
     isAdmin: true, viewMode: 'admin', get isAdminView() { return this.isAdmin && this.viewMode === 'admin'; },
     isAdvancedMode: false, printTodoUserVisible: false, transferPrintLockEnabled: true,
-    transferLendFeatureEnabled: true, scrapFeatureEnabled: true,
+    transferFeatureEnabled: true, scrapFeatureEnabled: true,
     showModelSettingModal: false, inventoryFeatureEnabled: true,
     selectedAssetIds: [], statusDetailState: null, inventoryStatusByAsset: {},
     visibleColumns: ['assetName', 'aliasDisplay', 'modelBrand', 'leader', 'userName', 'location', 'group', 'systemCategory', 'category', 'status'],
@@ -167,9 +167,9 @@ function switchRow(label) {
   const span = Array.from(document.querySelectorAll('span.text-sm')).find(s => s.textContent.trim() === label);
   const row = span && span.closest('div.flex.items-center.justify-between');
   const btn = row && row.querySelector('button[role=switch]');
-  const hint = row && row.querySelector('span.text-amber-600');
+  const hint = row && Array.from(row.querySelectorAll('span.text-amber-600')).find(shown); // 取第一個顯示中的提示
   return btn ? { checked: btn.getAttribute('aria-checked'), disabled: btn.disabled, title: btn.title,
-    hint: hint && shown(hint) ? hint.textContent.trim() : '', el: btn } : null;
+    hint: hint ? hint.textContent.trim() : '', el: btn } : null;
 }
 const sw = label => { const r = switchRow(label); if (r) delete r.el; return r; };
 async function run() {
@@ -179,12 +179,16 @@ async function run() {
     ['N1', 'L1'].forEach(id => card(id).querySelector('[role=button]').click());
     await wait(50);
     r.on = snap();
-    // 轉移、出借關閉（管理員）：即時套用
+    // 轉移關閉（管理員）：即時套用；出借不受影響
     S0().applyFeatureSwitches(false, true); await wait(40);
     r.tlOff = snap();
     const t = Array.from(desktopRow('N1').querySelectorAll('button')).find(b => b.innerHTML.includes('fa-right-left'));
     t.click(); await wait(20);
     r.tlClick = S0().quickActionModalType;
+    const ln = Array.from(desktopRow('N1').querySelectorAll('button')).find(b => b.innerHTML.includes('fa-hand-holding-hand'));
+    ln.click(); await wait(20);
+    r.lendClick = S0().quickActionModalType;
+    S0().quickActionModalType = null;
     const sc = Array.from(desktopRow('N1').querySelectorAll('button')).find(b => b.innerHTML.includes('fa-trash-can'));
     sc.click(); await wait(20);
     r.scClick = S0().quickActionModalType;
@@ -205,11 +209,13 @@ async function run() {
     const general = Array.from(document.querySelectorAll('h4')).find(h => h.textContent.includes('一般設定'));
     const labels = Array.from(general.parentElement.querySelectorAll('span.text-sm')).map(s => s.textContent.trim());
     r.order = labels;
-    r.s0 = { tl: sw('轉移、出借功能'), sc: sw('報廢功能'), gtl: sw('同組代理轉移、出借'), gsc: sw('同組代理報廢') };
+    r.s0 = { tl: sw('轉移功能'), sc: sw('報廢功能'), gtl: sw('同組代理轉移、出借'), gsc: sw('同組代理報廢') };
+    // 轉移功能關閉時同組代理轉移、出借仍可切換（出借照常）
     switchRow('同組代理轉移、出借').el.click(); await wait(30);
     r.s0b = sw('同組代理轉移、出借');
+    switchRow('同組代理轉移、出借').el.click(); await wait(30);
     // 開啟轉移出借功能 → 子開關恢復可切換、原值保留
-    switchRow('轉移、出借功能').el.click(); await wait(30);
+    switchRow('轉移功能').el.click(); await wait(30);
     r.s1 = sw('同組代理轉移、出借');
     // 關閉報廢功能 → 同組報廢灰掉
     switchRow('報廢功能').el.click(); await wait(30);
@@ -218,7 +224,7 @@ async function run() {
     const saveBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim().startsWith('儲存'));
     r.hasSave = !!saveBtn;
     saveBtn.click(); await wait(150);
-    r.saved = window.__saved && { tl: window.__saved.transferLendFeatureEnabled, sc: window.__saved.scrapFeatureEnabled,
+    r.saved = window.__saved && { tl: window.__saved.transferFeatureEnabled, sc: window.__saved.scrapFeatureEnabled,
       gtl: window.__saved.groupProxyTransferLendEnabled, gsc: window.__saved.groupProxyScrapEnabled };
     r.afterSave = { flags: S0().featureFlags, banner: banner(), modalOpen: S0().showModelSettingModal };
   } catch (e) { r.exception = e.message + ' @ ' + (e.stack || '').split('\\n')[1]; }
@@ -240,7 +246,7 @@ const m = dom.match(/<pre id="out">([\s\S]*?)<\/pre>/);
 assert.ok(m && m[1], '瀏覽器未產出結果（可能卡死）');
 const r = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&'));
 
-const TL = '轉移、出借功能目前已由管理員暫停';
+const TL = '轉移功能目前已由管理員暫停';
 const SC = '報廢功能目前已由管理員暫停';
 const LOCK = '此財產的轉移申請單尚未列印，請先至『待列印轉移申請單』列印並更新狀態';
 let n = 0;
@@ -248,31 +254,31 @@ const ok = (cond, msg) => { assert.ok(cond, msg + '\n' + JSON.stringify(r, null,
 assert.strictEqual(r.exception, undefined, '執行中拋出例外：' + r.exception);
 const free = b => b && !b.disabled && !b.off && !b.lock;
 ok(!r.on.banner.shown && r.on.n1.desk.every(free) && r.on.n1.card.every(free), 'W1 預設開啟：無橫幅、按鈕可用');
-ok(r.tlOff.banner.shown && r.tlOff.banner.text === '目前暫停受理轉移、出借申請' && r.tlOff.banner.bg === 'rgb(255, 251, 235)',
-  'W2 轉移出借關閉：即時顯示橫幅（具名 CSS 琥珀淡底）');
-ok([r.tlOff.n1.desk, r.tlOff.n1.card].every(l => l[0].disabled && l[0].off && l[0].title === TL && l[1].disabled && l[1].off && l[1].title === TL && free(l[2])),
-  'W3 桌面／卡片：轉移、出借停用＋.feature-off-disabled＋說明，報廢不受影響');
+ok(r.tlOff.banner.shown && r.tlOff.banner.text === '目前暫停受理轉移申請' && r.tlOff.banner.bg === 'rgb(255, 251, 235)',
+  'W2 轉移關閉：即時顯示橫幅（具名 CSS 琥珀淡底）');
+ok([r.tlOff.n1.desk, r.tlOff.n1.card].every(l => l[0].disabled && l[0].off && l[0].title === TL && free(l[1]) && l[1].title === '出借' && free(l[2])),
+  'W3 桌面／卡片：轉移停用＋.feature-off-disabled＋說明，出借、報廢不受影響');
 ok(r.tlOff.n1.checkbox, 'W3b 勾選框不變');
-ok(r.tlClick === null && r.scClick === 'scrap', 'W4 管理員點停用的轉移鈕無動作、報廢鈕照常開啟');
+ok(r.tlClick === null && r.lendClick === 'lending' && r.scClick === 'scrap', 'W4 管理員點停用的轉移鈕無動作、出借與報廢鈕照常開啟');
 ok(r.tlOff.l1.desk[0].title === TL && r.tlOff.l1.desk[2].title === LOCK && r.tlOff.l1.desk[2].lock,
   'W5 同列被鎖時：功能關閉說明優先，報廢仍顯示列印鎖定說明');
-ok(r.bothOff.banner.text === '目前暫停受理轉移、出借及報廢申請' && r.bothOff.n1.desk[2].disabled && r.bothOff.n1.desk[2].title === SC,
-  'W6 兩者都關：橫幅合併、報廢也停用');
-ok(r.userBanner.shown && r.userBanner.text === '目前暫停受理轉移、出借及報廢申請', 'W7 一般使用者也看得到橫幅');
+ok(r.bothOff.banner.text === '目前暫停受理轉移及報廢申請' && r.bothOff.n1.desk[2].disabled && r.bothOff.n1.desk[2].title === SC &&
+  free(r.bothOff.n1.desk[1]) && free(r.bothOff.n1.card[1]), 'W6 兩者都關：橫幅合併、報廢也停用、出借仍可用');
+ok(r.userBanner.shown && r.userBanner.text === '目前暫停受理轉移及報廢申請', 'W7 一般使用者也看得到橫幅');
 ok(!r.back.banner.shown && r.back.n1.desk.every(free), 'W8 重新開啟：橫幅消失、按鈕恢復');
 const idx = l => r.order.indexOf(l);
-ok(idx('轉移、出借功能') === 0 && idx('報廢功能') === 1 && idx('同組資產可見（純檢視）') < idx('同組代理轉移、出借') &&
+ok(idx('轉移功能') === 0 && idx('報廢功能') === 1 && idx('同組資產可見（純檢視）') < idx('同組代理轉移、出借') &&
   idx('同組代理轉移、出借') < idx('同組代理報廢'), 'S1 設定頁：兩個功能開關在一般設定最上方，同組階層維持');
-ok(r.s0.tl.checked === 'false' && r.s0.sc.checked === 'true', 'S2 載入設定值（轉移出借功能關）');
-ok(r.s0.gtl.disabled && r.s0.gtl.checked === 'true' && r.s0.gtl.hint === '需先開啟：轉移、出借功能' && r.s0.gtl.title === '需先開啟：轉移、出借功能' &&
-  !r.s0.gsc.disabled && r.s0.gsc.hint === '', 'S3 上層關閉：同組代理轉移灰掉並提示、保留原值；同組報廢不受影響');
-ok(r.s0b.checked === 'true', 'S3b 停用的子開關點擊無效');
-ok(!r.s1.disabled && r.s1.checked === 'true' && r.s1.hint === '', 'S4 開啟上層：子開關恢復可切換、原值保留');
+ok(r.s0.tl.checked === 'false' && r.s0.sc.checked === 'true', 'S2 載入設定值（轉移功能關）');
+ok(!r.s0.gtl.disabled && r.s0.gtl.checked === 'true' && r.s0.gtl.title === '' && r.s0.gtl.hint === '轉移功能暫停中，目前僅同組代理出借可用' &&
+  !r.s0.gsc.disabled && r.s0.gsc.hint === '', 'S3 轉移功能關閉：同組代理轉移、出借不灰掉，提示僅出借可用；同組報廢不受影響');
+ok(r.s0b.checked === 'false' && r.s0b.hint === '', 'S3b 轉移功能關閉時子開關仍可切換（關閉後提示隱藏）');
+ok(!r.s1.disabled && r.s1.checked === 'true' && r.s1.hint === '', 'S4 開啟轉移功能：提示消失、子開關值不變');
 ok(r.s2.disabled && r.s2.checked === 'true' && r.s2.hint === '需先開啟：報廢功能', 'S5 關閉報廢功能：同組報廢灰掉並保留原值');
 ok(r.hasSave && r.saved && r.saved.tl === true && r.saved.sc === false && r.saved.gtl === true && r.saved.gsc === true,
   'S6 儲存送出兩個功能開關、子開關存值保留');
-ok(r.afterSave.flags.transferLend === true && r.afterSave.flags.scrap === false && r.afterSave.banner.text === '目前暫停受理報廢申請' && !r.afterSave.modalOpen,
+ok(r.afterSave.flags.transfer === true && r.afterSave.flags.scrap === false && r.afterSave.banner.text === '目前暫停受理報廢申請' && !r.afterSave.modalOpen,
   'S7 儲存後即時套用到 store 與橫幅、彈窗關閉');
 assert.deepStrictEqual(r.issues, [], 'Alpine／主控台出現警告或錯誤：\n' + (r.issues || []).join('\n'));
 n++;
-console.log('✅ 轉移／出借、報廢功能開關瀏覽器測試：' + n + ' 項通過（含無 Alpine 警告）');
+console.log('✅ 轉移、報廢功能開關瀏覽器測試：' + n + ' 項通過（含無 Alpine 警告）');

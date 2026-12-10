@@ -90,7 +90,7 @@ document.addEventListener('alpine:init', function () {
     filters: {}, assetsVersion: 0, currentUserEmail: 'a@x.com', transferOptions: {}, lendingOptions: {},
     isAdmin: true, viewMode: 'admin', get isAdminView() { return this.isAdmin && this.viewMode === 'admin'; },
     isAdvancedMode: false, printTodoUserVisible: false, transferPrintLockEnabled: true,
-    transferLendFeatureEnabled: true, scrapFeatureEnabled: true,
+    transferFeatureEnabled: true, scrapFeatureEnabled: true,
     selectedAssetIds: [], statusDetailState: null, inventoryStatusByAsset: {},
     visibleColumns: ['assetName', 'aliasDisplay', 'modelBrand', 'leader', 'userName', 'location', 'group', 'systemCategory', 'category', 'status'],
     quickActionModalType: null, selectedAsset: null,

@@ -43,8 +43,7 @@
             </button>
             <button type="button" 
                     class="px-3 py-1.5 text-xs font-medium bg-purple-50 text-purple-700 border border-purple-200 rounded-lg hover:bg-purple-100 disabled:opacity-50 disabled:cursor-not-allowed"
-                    :disabled="$store.app.locationErrorSelectedIds.length === 0 || !!$store.app.featureOffReason('LEND')"
-                    :title="$store.app.featureOffReason('LEND')"
+                    :disabled="$store.app.locationErrorSelectedIds.length === 0"
                     @click="$store.app.handleBatchLending($store.app.locationErrorSelectedIds)">
               出借
             </button>
